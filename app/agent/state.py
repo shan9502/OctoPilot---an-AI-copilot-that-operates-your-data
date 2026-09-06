@@ -1,0 +1,50 @@
+"""Agent state — the typed-dict that flows through every LangGraph node."""
+
+from __future__ import annotations
+
+from typing import Any, TypedDict
+
+
+class AgentState(TypedDict, total=False):
+    """State carried between LangGraph nodes.
+
+    All keys are optional (total=False) because different nodes populate
+    different keys at different stages.
+    """
+
+    # ── Inputs ──
+    connection_id: str
+    user_request: str
+
+    # ── Intent ──
+    intent: str  # read | create | update | delete | clarification | error
+    intent_details: dict[str, Any]
+
+    # ── Schema ──
+    schema_context: str  # formatted schema text for the LLM
+
+    # ── SQL Generation ──
+    generated_sql: str
+    sql_explanation: str
+    tables_used: list[str]
+
+    # ── Validation ──
+    validation_valid: bool
+    validation_errors: list[str]
+    validation_warnings: list[str]
+    requires_confirmation: bool
+    confirmation_reason: str
+
+    # ── Execution ──
+    execution_result: dict[str, Any]
+    execution_id: str
+
+    # ── Verification ──
+    verification_result: dict[str, Any]
+
+    # ── Response ──
+    final_response: str
+
+    # ── Control ──
+    error: str
+    retry_count: int
