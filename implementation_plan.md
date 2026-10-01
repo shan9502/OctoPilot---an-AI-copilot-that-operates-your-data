@@ -1,1396 +1,900 @@
+# Updated Plan — Autonomous CRUD Intelligence Agent
 
-# MVP Development Plan — Agentic Database Interface
-
-## 0. MVP Definition
-
-### Goal
-
-Build an API-first backend where a user can connect a SQL database and interact with its data using natural language.
-
-Core flow:
-
-```text
-User Request
-     ↓
-FastAPI
-     ↓
-LangGraph Agent
-     ↓
-Schema Context
-     ↓
-Groq / GPT-OSS-120B
-     ↓
-SQL
-     ↓
-SQL Validation
-     ↓
-Capability Layer
-     ↓
-Database Connector
-     ↓
-Target Database
-     ↓
-Result Verification
-     ↓
-Natural-language Response
-```
-
-### MVP supports
-
-* SQL database connection
-* Automatic schema discovery
-* Manual schema upload
-* Schema enrichment/descriptions
-* Natural-language → SQL
-* READ / CREATE / UPDATE / DELETE
-* SQL validation
-* Query execution
-* Result interpretation
-* Execution history
-* API access
-
-### Explicitly out of scope
-
-* [ ] ❌ Authentication/RBAC
-* [ ] ❌ Frontend
-* [ ] ❌ Voice
-* [ ] ❌ NoSQL execution
-* [ ] ❌ ERP/CRM/ITSM integrations
-* [ ] ❌ MCP
-* [ ] ❌ Multi-agent architecture
-* [ ] ❌ Vector database
-* [ ] ❌ Redis/Kafka
-* [ ] ❌ Kubernetes
-* [ ] ❌ Long-term memory
+**Goal:** evolve the current deterministic LangGraph CRUD workflow into a **local, autonomous agent runtime** that can understand user goals, decide how to accomplish them, select skills/tools/models, execute safely, verify results, recover from failures, and learn from previous executions.
 
 ---
 
-# 1. Technology Stack
+## Phase 1 — Agent Runtime Foundation
 
-| Component                    | Technology                                        |
-| ---------------------------- | ------------------------------------------------- |
-| Language                     | **Python 3.x**                              |
-| API                          | **FastAPI**                                 |
-| Agent orchestration          | **LangGraph**                               |
-| Agent tools                  | **LangChain**                               |
-| LLM platform                 | **Groq**                                    |
-| Primary LLM                  | **`openai/gpt-oss-120b`**                 |
-| Optional agentic model       | **`groq/compound`**                       |
-| Optional security classifier | **`meta-llama/llama-prompt-guard-2-86m`** |
-| Data models                  | **Pydantic**                                |
-| SQL connectivity             | **SQLAlchemy**                              |
-| SQL validation/parsing       | **SQLGlot**                                 |
-| Platform metadata DB         | **SQLite3**                                 |
-| Initial target DB            | **PostgreSQL**                              |
-| Testing                      | **pytest**                                  |
-| Package management           | **uv**                                      |
-| Containerization             | **Docker**                                  |
+Keep **LangGraph** as the orchestration/runtime layer.
 
-Groq's GPT-OSS-120B supports tool use and structured outputs, making it suitable for the structured agent flow we are designing.
-
----
-
-# 2. Overall Architecture
+Replace the fixed pipeline:
 
 ```text
-                         ┌──────────────┐
-                         │    Client    │
-                         │ REST / API   │
-                         └──────┬───────┘
-                                │
-                                ▼
-                         ┌──────────────┐
-                         │   FastAPI    │
-                         └──────┬───────┘
-                                │
-                                ▼
-                    ┌──────────────────────┐
-                    │    Agent Runtime     │
-                    │      LangGraph       │
-                    └──────────┬───────────┘
-                               │
-                               ▼
-                    ┌──────────────────────┐
-                    │    LLM Provider      │
-                    │       Groq           │
-                    │                      │
-                    │ GPT-OSS-120B         │
-                    │ Compound (optional)  │
-                    └──────────┬───────────┘
-                               │
-                               ▼
-                    ┌──────────────────────┐
-                    │     Agent Tools      │
-                    └──────────┬───────────┘
-                               │
-                               ▼
-                    ┌──────────────────────┐
-                    │   Capability Layer   │
-                    └──────────┬───────────┘
-                               │
-                               ▼
-                    ┌──────────────────────┐
-                    │   Connector Layer    │
-                    └──────────┬───────────┘
-                               │
-                    ┌──────────┴───────────┐
-                    ▼                      ▼
-              PostgreSQL              Future DBs
+Intent → SQL → Validate → Execute → Respond
 ```
 
-And separately:
+with:
 
 ```text
-Database
-   │
-   ▼
-Schema Discovery
-   │
-   ▼
-Canonical Schema
-   │
-   ▼
-SQLite
-   │
-   ▼
-Schema Retrieval
-   │
-   ▼
-Schema → Text
-   │
-   ▼
-LLM
+Request
+   ↓
+Understand
+   ↓
+Assess
+   ↓
+Plan / Decide
+   ↓
+Act
+   ↓
+Observe
+   ↓
+Verify
+   ↓
+Finish / Replan
+```
+
+Implement a persistent `AgentState` containing:
+
+```text
+goal
+intent
+constraints
+risk
+complexity
+plan
+current_step
+available_capabilities
+selected_skills
+selected_tools
+context
+memory
+actions
+observations
+errors
+validation
+approval
+execution_result
+verification
+final_answer
 ```
 
 ---
 
-# Phase 1 — Project Foundation
+# Phase 2 — Intelligence Layer
 
-### Objective
+Create separate logical components:
 
-Create the basic application and establish clean module boundaries.
+### 1. Intent Model
 
-### Tasks
-
-* [x] Initialize Git repository
-* [x] Configure Python
-* [x] Configure `uv`
-* [x] Configure FastAPI
-* [x] Configure Pydantic
-* [x] Configure LangGraph
-* [x] Configure LangChain
-* [x] Configure Groq SDK
-* [x] Configure SQLAlchemy
-* [x] Configure SQLGlot
-* [x] Configure pytest
-* [x] Add `.env` configuration
-* [x] Add application configuration
-* [x] Add logging
-* [x] Add basic exception handling
-* [x] Add Docker configuration
-
-### Suggested structure
+Determine:
 
 ```text
-app/
-├── api/
-│   ├── routes/
-│   └── schemas/
-│
-├── agent/
-│   ├── graph.py
-│   ├── state.py
-│   ├── nodes.py
-│   ├── prompts.py
-│   └── tools.py
-│
-├── llm/
-│   ├── base.py
-│   └── groq.py
-│
-├── schema/
-│   ├── models.py
-│   ├── discovery/
-│   ├── parser.py
-│   ├── registry.py
-│   ├── retrieval.py
-│   └── formatter.py
-│
-├── capabilities/
-│   ├── base.py
-│   ├── schema.py
-│   └── database.py
-│
-├── connectors/
-│   ├── base.py
-│   └── sql/
-│       ├── base.py
-│       └── postgresql.py
-│
-├── storage/
-│   ├── models.py
-│   └── repositories.py
-│
-├── execution/
-│   ├── executor.py
-│   ├── validator.py
-│   └── verifier.py
-│
-└── main.py
+read
+create
+update
+delete
+analysis
+diagnostic
+cleanup
+multi-step task
+```
+
+### 2. Complexity Model
+
+Classify:
+
+```text
+simple
+medium
+complex
+```
+
+### 3. Risk Model
+
+Classify:
+
+```text
+safe
+moderate
+high
+critical
+```
+
+### 4. Agent Router
+
+Decide:
+
+```text
+direct execution
+planned execution
+autonomous agent loop
+human approval
 ```
 
 ---
 
-# Phase 2 — Platform Metadata Database
+# Phase 3 — Model Router
 
-### Objective
+Create a `ModelRegistry`.
 
-Create the internal SQLite database.
-
-**Important:** SQLite stores information **about connected databases**, not their business data.
+Support different model roles:
 
 ```text
-                    Our Platform
-                         │
-                       SQLite
-                         │
-          ┌──────────────┼──────────────┐
-          ▼              ▼              ▼
-     Connections      Schemas       Executions
+FAST_MODEL
+REASONING_MODEL
+PLANNING_MODEL
+TOOL_SELECTION_MODEL
+VERIFICATION_MODEL
+MEMORY_MODEL
+RESPONSE_MODEL
+EMBEDDING_MODEL
+RERANKER_MODEL
 ```
 
-### Initial tables
+Initially several roles can use the same LLM.
+
+Later allow the **Model Router** to dynamically choose based on:
 
 ```text
-connections
-schemas
-entities
-fields
-relationships
-executions
+task complexity
+latency
+cost
+required reasoning
+context size
+accuracy
 ```
 
-### `connections`
+---
+
+# Phase 4 — Skill System
+
+Create a **Skill Registry**.
+
+Example:
 
 ```text
-id
+read_records
+create_record
+update_records
+delete_records
+search_records
+aggregate_data
+compare_records
+detect_duplicates
+data_cleanup
+data_validation
+database_diagnostics
+schema_analysis
+```
+
+Each skill should define:
+
+```text
 name
-database_type
-connection_metadata
-status
-created_at
-updated_at
+description
+when_to_use
+required_tools
+input_schema
+output_schema
+risk
+permissions
+constraints
 ```
 
-### `schemas`
-
-```text
-id
-connection_id
-version
-schema_json
-discovery_status
-created_at
-updated_at
-```
-
-### `entities`
-
-Represents:
-
-```text
-SQL → table
-NoSQL → collection
-```
-
-### `fields`
-
-Represents:
-
-```text
-SQL → column
-NoSQL → field
-```
-
-### Tasks
-
-* [x] Create SQLite DB
-* [x] Create migrations
-* [x] Create models
-* [x] Create repositories
-* [x] Implement CRUD for metadata
-* [x] Implement schema versioning
-
-For the MVP, keep the canonical schema primarily as **JSON inside SQLite** rather than over-normalizing it.
+The agent should retrieve/select skills dynamically.
 
 ---
 
-# Phase 3 — LLM Provider Layer
+# Phase 5 — Dynamic Tool System
 
-This layer should be introduced early.
-
-### Objective
-
-Prevent the application from becoming tightly coupled to Groq.
-
-```text
-LangGraph
-    │
-    ▼
-LLMProvider
-    │
-    ▼
-Groq
-    │
-    ├── GPT-OSS-120B
-    ├── Compound
-    └── Prompt Guard
-```
-
-### Interface
-
-Conceptually:
-
-```python
-class LLMProvider:
-
-    generate()
-    generate_structured()
-```
-
-The implementation:
-
-```text
-LLMProvider
-     ↓
-GroqProvider
-     ↓
-Groq API
-```
-
-### Tasks
-
-* [x] Create `LLMProvider` interface
-* [x] Implement Groq provider
-* [x] Configure GPT-OSS-120B
-* [x] Add structured output support
-* [x] Add model configuration
-* [x] Add timeout handling
-* [x] Add retry handling
-* [x] Add token/usage logging
-
-### Model roles
-
-**GPT-OSS-120B**
-
-Primary model for:
-
-```text
-intent understanding
-schema reasoning
-SQL generation
-tool selection
-structured responses
-```
-
-**Compound**
-
-Keep optional. It is not the primary database-agent model because our architecture relies on custom database tools, while Groq's current Compound system has restrictions around user-provided tools.
-
-**Prompt Guard**
-
-Do not add initially.
-
-Introduce only if security testing demonstrates a meaningful requirement.
-
----
-
-# Phase 4 — Connector Layer
-
-### Objective
-
-Create the database abstraction.
-
-```text
-Capability
-     │
-     ▼
-Connector Interface
-     │
-     └── PostgreSQL
-```
-
-### Connector responsibilities
-
-The connector knows:
-
-* how to connect
-* how to discover schema
-* how to execute SQL
-* how to handle transactions
-* how to normalize results
-* how to handle database errors
-
-### Interface
-
-```python
-class DatabaseConnector:
-
-    connect()
-    disconnect()
-
-    discover_schema()
-
-    execute()
-    begin()
-    commit()
-    rollback()
-```
-
-### Tasks
-
-* [x] Define connector interface
-* [x] Implement PostgreSQL connector
-* [x] Connection testing
-* [x] Connection lifecycle
-* [x] Query execution
-* [x] Transaction handling
-* [x] Error normalization
-* [x] Timeout handling
-* [x] Result normalization
-
----
-
-# Phase 5 — Schema Discovery
-
-This is a **core MVP feature**.
-
-### Objective
-
-Automatically understand the connected database.
-
-```text
-PostgreSQL
-    │
-    ▼
-Schema Discovery Engine
-    │
-    ├── schemas
-    ├── tables
-    ├── columns
-    ├── types
-    ├── PK
-    ├── FK
-    ├── indexes
-    ├── constraints
-    └── relationships
-    │
-    ▼
-Canonical Schema
-```
-
-### SQL metadata
-
-Capture at minimum:
-
-```text
-Database
-Schema
-Table
-Column
-Data type
-Nullable
-Default
-Primary key
-Foreign key
-Unique
-Indexes
-Relationships
-```
-
-### Tasks
-
-* [x] PostgreSQL introspection
-* [x] Extract schemas
-* [x] Extract tables
-* [x] Extract columns
-* [x] Extract types
-* [x] Extract PKs
-* [x] Extract FKs
-* [x] Extract indexes
-* [x] Extract constraints
-* [x] Build relationships
-* [x] Build canonical schema
-* [x] Store schema
-* [x] Version schema
-* [x] Record discovery errors
-
----
-
-# Phase 6 — Canonical Schema Model
-
-This is where we prepare for **SQL + NoSQL compatibility**.
-
-The MVP executes SQL only, but the schema model must not be SQL-specific.
-
-```text
-Canonical Schema
-│
-├── database
-├── namespace
-├── entities
-│     ├── name
-│     ├── description
-│     └── fields
-│
-└── relationships
-```
-
-SQL:
-
-```text
-entity = table
-field  = column
-```
-
-NoSQL later:
-
-```text
-entity = collection
-field  = document field
-```
-
-### Example
-
-```json
-{
-  "entity": "customers",
-  "type": "table",
-  "description": "Customer accounts",
-  "fields": [
-    {
-      "name": "id",
-      "type": "integer",
-      "primary_key": true,
-      "description": "Unique customer identifier"
-    }
-  ]
-}
-```
-
-### Tasks
-
-* [x] Define Pydantic canonical schema
-* [x] Define entity model
-* [x] Define field model
-* [x] Define relationship model
-* [x] Define database metadata
-* [x] Validate schema
-* [x] Version schema
-
----
-
-# Phase 7 — Schema Enrichment
-
-### Objective
-
-Allow users to add the information that the database itself doesn't know.
+Convert your current capabilities into actual tools.
 
 Example:
-
-```text
-cust_sts
-
-Technical:
-VARCHAR(20)
-
-Business:
-Current lifecycle status.
-
-Allowed:
-ACTIVE
-INACTIVE
-SUSPENDED
-```
-
-### Support descriptions for:
-
-* [x] Database
-* [x] Schema
-* [x] Table
-* [x] Column
-* [x] Relationship
-
-### Additional metadata
-
-* [x] Business meaning
-* [x] Allowed values
-* [x] Examples
-* [x] Important constraints
-
-### APIs
-
-```text
-GET  /connections/{id}/schema
-
-PATCH /schema/entities/{id}
-
-PATCH /schema/fields/{id}
-```
-
----
-
-# Phase 8 — Manual Schema Import
-
-### Objective
-
-Provide fallback when automatic discovery doesn't work.
-
-```text
-Automatic Discovery
-       │
-       ├── Success → Save
-       │
-       └── Failure
-              ↓
-       Request schema file
-              ↓
-        JSON / Plain Text
-              ↓
-        LLM extraction
-              ↓
-       Structured Schema
-              ↓
-         Validation
-              ↓
-            Save
-```
-
-### Tasks
-
-* [ ] Upload JSON
-* [ ] Upload TXT
-* [ ] Parse content
-* [ ] Extract schema information
-* [ ] Send to GPT-OSS-120B
-* [ ] Require structured output
-* [ ] Validate with Pydantic
-* [ ] Detect missing fields
-* [ ] Present errors
-* [ ] Persist approved schema
-
-### Critical rule
-
-The LLM **never directly writes arbitrary schema data into storage**.
-
-```text
-File
- ↓
-LLM
- ↓
-Structured proposal
- ↓
-Pydantic validation
- ↓
-Persist
-```
-
----
-
-# Phase 9 — Schema-to-Text Engine
-
-This is the bridge between your schema system and LLM.
-
-### Objective
-
-Convert canonical schema into optimized text.
-
-```text
-Canonical Schema
-       ↓
-Schema Formatter
-       ↓
-LLM Context
-```
-
-Example:
-
-```text
-DATABASE: ecommerce
-
-TABLE: customers
-DESCRIPTION: Stores customer accounts.
-
-COLUMNS:
-id
-TYPE: integer
-PRIMARY KEY: yes
-DESCRIPTION: Unique customer identifier
-
-email
-TYPE: varchar
-DESCRIPTION: Customer email
-
-TABLE: orders
-DESCRIPTION: Customer orders.
-
-COLUMNS:
-id
-TYPE: integer
-PRIMARY KEY: yes
-
-customer_id
-TYPE: integer
-REFERENCES: customers.id
-```
-
-### Tasks
-
-* [x] Build formatter
-* [x] Include descriptions
-* [x] Include relationships
-* [x] Include constraints
-* [x] Include allowed values
-* [x] Optimize token usage
-* [x] Add schema filtering
-
----
-
-# Phase 10 — Schema Retrieval
-
-Don't eventually send the entire database to the LLM.
-
-```text
-User Request
-     ↓
-Relevant Schema Retrieval
-     ↓
-Relevant tables/columns
-     ↓
-Schema Text
-     ↓
-LLM
-```
-
-For the first MVP:
-
-> If the database is small, send the full schema.
-
-Then implement filtering once correctness is established.
-
-### Tasks
-
-* [x] Identify relevant entities
-* [x] Retrieve relevant schema
-* [x] Include related tables
-* [x] Format retrieved schema
-* [x] Test context size
-
-No vector database is required initially.
-
----
-
-# Phase 11 — Agent Tools
-
-Agent tools are the **interfaces LangGraph exposes to the LLM**.
-
-They should be thin.
-
-```text
-LLM
- │
- ▼
-LangGraph
- │
- ▼
-Tool
- │
- ▼
-Capability
-```
-
-Initial tools:
 
 ```text
 get_schema
-search_schema
-generate_sql
+inspect_table
+query_database
+insert_record
+update_record
+delete_record
+count_records
+explain_query
 validate_sql
-execute_sql
+inspect_constraints
+inspect_indexes
 ```
 
-Potential CRUD-level tools later:
+Build:
 
 ```text
-read_data
-create_data
-update_data
-delete_data
+Tool Registry
+      ↓
+Tool Retrieval
+      ↓
+Tool Selection
+      ↓
+Tool Execution
 ```
 
-### Important
-
-Tools should **not contain database implementation logic**.
-
-Bad:
-
-```text
-Tool → PostgreSQL directly
-```
-
-Good:
-
-```text
-Tool
- ↓
-Capability
- ↓
-Connector
- ↓
-PostgreSQL
-```
-
-### Tasks
-
-* [x] Define tool contracts
-* [x] Implement schema tools
-* [x] Implement SQL tools
-* [x] Structured tool inputs
-* [x] Structured tool outputs
-* [x] Error handling
-* [x] Tool execution tests
+Use embeddings to retrieve candidate tools instead of exposing every tool to the LLM.
 
 ---
 
-# Phase 12 — Capability Layer
+# Phase 6 — Capability Retrieval
 
-This is the **core abstraction owned by our product**.
-
-It should not depend on LangChain.
+Create separate indexes for:
 
 ```text
-Agent Tools
-     ↓
-Capability Layer
-     ↓
-Connector Layer
+Skills
+Tools
+Database schema
+Documentation
+Memory
+Past successful executions
 ```
 
-### Initial capabilities
+Pipeline:
 
 ```text
-SchemaCapability
-QueryCapability
-DataCapability
+User Goal
+   ↓
+Embedding
+   ↓
+Retrieve relevant capabilities
+   ↓
+Rerank
+   ↓
+LLM selects
 ```
 
-### Example
-
-```text
-QueryCapability.execute()
-       ↓
-PostgresConnector.execute()
-```
-
-Later:
-
-```text
-OrderCapability.cancel()
-       ↓
-ERPConnector
-```
-
-This is what allows the system to eventually move beyond databases.
-
-### Tasks
-
-* [x] Define capability interfaces
-* [x] Implement schema capability
-* [x] Implement read capability
-* [x] Implement create capability
-* [x] Implement update capability
-* [x] Implement delete capability
-* [x] Implement query capability
-* [x] Keep framework independent
+This becomes your first **agentic capability-selection system**.
 
 ---
 
-# Phase 13 — LangGraph Agent
+# Phase 7 — Autonomous Planning
 
-### Objective
+Introduce a planner.
 
-Create the actual reasoning workflow.
-
-```text
-                    User Request
-                         │
-                         ▼
-                  Understand Intent
-                         │
-                         ▼
-                  Get Schema Context
-                         │
-                         ▼
-                    Generate SQL
-                         │
-                         ▼
-                   Validate SQL
-                         │
-                  ┌──────┴──────┐
-                  │             │
-                Valid         Invalid
-                  │             │
-                  ▼             ▼
-               Execute       Correct
-                  │
-                  ▼
-                Verify
-                  │
-                  ▼
-              Respond
-```
-
-### Agent state
+Example:
 
 ```text
-user_request
-intent
-schema_context
-plan
-generated_sql
-validation_result
-execution_result
-verification_result
-final_response
-```
-
-### Tasks
-
-* [x] Define state
-* [x] Define graph
-* [x] Implement nodes
-* [x] Add GPT-OSS-120B
-* [x] Add tools
-* [x] Add schema context
-* [x] Add SQL generation
-* [x] Add validation
-* [x] Add execution
-* [x] Add verification
-* [x] Add error path
-* [x] Add clarification path
-
----
-
-# Phase 14 — SQL Generation
-
-### Example
-
 User:
+"Find duplicate customers and safely clean them."
 
-> “Show me customers who haven't ordered in the last 90 days.”
+Planner:
 
-Agent receives:
-
-```text
-User request
-+
-Relevant schema
-+
-SQL rules
+1. Inspect customer schema
+2. Identify duplicate candidates
+3. Analyze duplicate groups
+4. Determine safe merge/delete strategy
+5. Generate modification plan
+6. Validate plan
+7. Request approval if required
+8. Execute
+9. Verify
+10. Report
 ```
 
-GPT-OSS-120B produces structured output:
-
-```json
-{
-  "sql": "SELECT ...",
-  "explanation": "...",
-  "tables_used": ["customers", "orders"]
-}
-```
-
-### Tasks
-
-* [x] SQL generation prompt
-* [x] Structured output
-* [x] PostgreSQL dialect
-* [x] Schema-aware generation
-* [x] Table/column validation
-* [ ] SQL correction loop
-* [x] Generation tests
+Represent plans as structured tasks/DAGs rather than plain text.
 
 ---
 
-# Phase 15 — SQL Validation
+# Phase 8 — Agent Loop
 
-**Never execute raw LLM output directly.**
+Introduce controlled autonomy:
 
 ```text
-LLM
- ↓
-SQL
- ↓
-SQLGlot
- ↓
-Validation
- ↓
+OBSERVE
+   ↓
+THINK
+   ↓
+PLAN
+   ↓
+SELECT SKILL
+   ↓
+SELECT TOOL
+   ↓
+ACT
+   ↓
+OBSERVE RESULT
+   ↓
+VERIFY
+   ↓
+DONE?
+ ├── YES → Finish
+ └── NO  → Replan
+```
+
+Hard limits:
+
+```text
+max_iterations
+max_tool_calls
+max_replans
+max_repair_attempts
+execution_timeout
+token_budget
+```
+
+---
+
+# Phase 9 — SQL Intelligence
+
+Keep **SQLGlot** as deterministic validation.
+
+Upgrade SQL handling to:
+
+```text
+Schema understanding
+      ↓
+SQL planning
+      ↓
+SQL generation
+      ↓
+SQLGlot parsing
+      ↓
+SQL safety validation
+      ↓
+Policy validation
+      ↓
+Risk assessment
+      ↓
 Execution
 ```
 
-Validate:
-
-* [x] Syntax
-* [x] Tables
-* [x] Columns
-* [x] Database dialect
-* [x] Multiple statements
-* [x] Dangerous operations
-* [ ] Query complexity
-* [x] Result limits
-
-### Example
+Add:
 
 ```text
-Generated:
-DELETE FROM customers;
-
-Validator:
-⚠ destructive
-⚠ no WHERE clause
-→ confirmation required
+SQL explanation
+SQL optimization
+query cost estimation
+affected-row estimation
+transaction strategy
+rollback strategy
 ```
 
 ---
 
-# Phase 16 — CRUD Execution
+# Phase 10 — Safety / Policy Engine
 
-Implement:
-
-### READ
+Separate:
 
 ```text
-"Show active customers."
+LLM decision
 ```
 
-### CREATE
+from:
 
 ```text
-"Create a customer named John."
+authorization
 ```
 
-### UPDATE
+Create deterministic policies.
+
+Example:
 
 ```text
-"Change John's email."
+SELECT → automatic
+
+INSERT → automatic / configurable
+
+UPDATE one row → automatic
+
+UPDATE many rows → confirmation
+
+DELETE → confirmation
+
+mass DELETE → blocked/explicit approval
+
+schema modification → blocked
 ```
 
-### DELETE
-
-```text
-"Delete customer 123."
-```
-
-### Tasks
-
-* [x] SELECT
-* [x] INSERT
-* [x] UPDATE
-* [x] DELETE
-* [x] Transaction handling
-* [x] Affected-row detection
-* [x] Confirmation for destructive actions
-* [x] Verification
+Database credentials should also enforce permissions independently.
 
 ---
 
-# Phase 17 — Execution & Verification
+# Phase 11 — Human-in-the-Loop
 
-Don't stop after executing SQL.
+Only interrupt when necessary.
 
 ```text
-Generate
-   ↓
+Agent
+ ↓
+Risk assessment
+ ↓
+Safe?
+ ├── Yes → execute
+ └── No
+      ↓
+  Explain action
+      ↓
+  User approval
+      ↓
+  Execute
+```
+
+The agent should decide **when human intervention is necessary**, but the policy engine determines which actions actually require it.
+
+---
+
+# Phase 12 — Verification
+
+Every meaningful action gets verified.
+
+```text
+Action
+ ↓
+Execution
+ ↓
+Observation
+ ↓
+Verification
+```
+
+Examples:
+
+```text
+UPDATE:
+expected rows = 10
+actual rows = 10
+
+DELETE:
+requested = 3
+deleted = 3
+
+CREATE:
+record exists + constraints valid
+
+SELECT:
+result actually satisfies requested intent
+```
+
+Use deterministic verification where possible and an LLM verifier where semantic verification is needed.
+
+---
+
+# Phase 13 — Self-Repair
+
+When something fails:
+
+```text
+Error
+ ↓
+Diagnose
+ ↓
+Determine cause
+ ↓
+Repair plan
+ ↓
+Regenerate action
+ ↓
 Validate
-   ↓
-Execute
-   ↓
-Verify
-   ↓
-Respond
-```
-
-For UPDATE:
-
-```text
-UPDATE customers...
-       ↓
-Rows affected = 1
-       ↓
-SELECT updated record
-       ↓
-Verify
-```
-
-### Execution record
-
-```text
-execution_id
-connection_id
-user_request
-generated_sql
-status
-rows_affected
-duration
-error
-created_at
-```
-
-### Tasks
-
-* [x] Execution IDs
-* [x] Execution status
-* [x] Query timing
-* [x] Rows affected
-* [x] Error capture
-* [x] Verification
-* [x] Execution history
-
----
-
-# Phase 18 — API
-
-### Connection
-
-```http
-POST /connections
-```
-
-### Test
-
-```http
-POST /connections/{id}/test
-```
-
-### Discover
-
-```http
-POST /connections/{id}/discover
-```
-
-### Schema
-
-```http
-GET /connections/{id}/schema
-```
-
-### Upload schema
-
-```http
-POST /connections/{id}/schema/import
-```
-
-### Update schema
-
-```http
-PATCH /schema/{id}
-```
-
-### Agent interaction
-
-```http
-POST /interactions
+ ↓
+Retry
 ```
 
 Example:
 
-```json
-{
-  "connection_id": "db_123",
-  "message": "Show customers who haven't ordered in 90 days"
-}
+```text
+SQL error
+ ↓
+Schema inspection
+ ↓
+Identify incorrect column
+ ↓
+Correct SQL
+ ↓
+Validate
+ ↓
+Retry
 ```
 
-### Execution
+Limit retries.
 
-```http
-GET /executions/{id}
+---
+
+# Phase 14 — Memory
+
+Implement three layers:
+
+### Working memory
+
+Current task.
+
+### Episodic memory
+
+Past executions:
+
+```text
+task
+plan
+tools
+result
+errors
+successful repair
+```
+
+### Semantic memory
+
+Stable knowledge:
+
+```text
+database relationships
+user preferences
+known procedures
+learned conventions
+```
+
+Use:
+
+```text
+embedding retrieval
++
+reranking
++
+metadata filtering
 ```
 
 ---
 
-# Phase 19 — Testing
+# Phase 15 — Context Engine
 
-Testing should be heavily focused on **agent correctness**, not just conventional unit tests.
+Create a dedicated `ContextBuilder`.
 
-### Schema
-
-* [ ] Simple database
-* [ ] Multiple schemas
-* [ ] Complex relationships
-* [ ] Composite keys
-* [ ] Constraints
-* [ ] Missing metadata
-* [ ] Unusual names
-* [ ] Large schema
-
-### Natural language
-
-* [ ] Simple SELECT
-* [ ] JOIN
-* [ ] Aggregation
-* [ ] Filtering
-* [ ] Sorting
-* [ ] INSERT
-* [ ] UPDATE
-* [ ] DELETE
-
-### Ambiguity
+Instead of:
 
 ```text
-"Update John."
+Everything → LLM
 ```
 
-Should result in clarification when multiple Johns exist.
+use:
 
-### Failure
+```text
+Goal
+ ↓
+Context Engine
+ ├── relevant schema
+ ├── relevant skills
+ ├── relevant tools
+ ├── relevant memories
+ ├── previous observations
+ └── current plan
+ ↓
+LLM
+```
 
-* [ ] DB unavailable
-* [ ] Invalid credentials
-* [ ] Schema discovery failure
-* [ ] Invalid SQL
-* [ ] Unknown table
-* [ ] Unknown column
-* [ ] Query timeout
-* [ ] LLM failure
-* [ ] Malformed schema upload
+This becomes responsible for controlling context size and relevance.
 
 ---
 
-# Phase 20 — Security Baseline
+# Phase 16 — Multi-Agent Capability
 
-Even though **authentication/RBAC is explicitly out of MVP**, some execution safety is mandatory.
+Only after the single agent works well.
 
-### Must have
-
-* [ ] SQL parser
-* [ ] Query timeout
-* [ ] Result-size limit
-* [ ] Multiple-statement blocking
-* [ ] Dangerous SQL detection
-* [ ] DELETE confirmation
-* [ ] UPDATE-without-WHERE detection
-* [ ] Transaction handling
-* [ ] Credential isolation
-* [ ] No database credentials exposed to LLM
-
-### Prompt Guard
-
-Keep this optional:
+Introduce specialized subagents:
 
 ```text
-User
- ↓
-Prompt Guard
- ↓
-LangGraph
+              Supervisor
+                  │
+       ┌──────────┼──────────┐
+       ▼          ▼          ▼
+ Schema Agent   SQL Agent   Data Agent
+                              │
+                         Verification
 ```
 
-Only introduce it if testing shows that it materially improves protection against prompt injection. Groq describes Prompt Guard as a lightweight model specifically intended for detecting malicious prompts.
+The supervisor delegates only when useful.
+
+Avoid permanent multi-agent conversations.
 
 ---
 
-# Final MVP Architecture
+# Phase 17 — MCP
 
-After all phases, the system should look like this:
-
-```text
-                         CLIENT
-                           │
-                           ▼
-                       FastAPI
-                           │
-                           ▼
-                  ┌────────────────┐
-                  │   LangGraph    │
-                  │ Agent Runtime  │
-                  └───────┬────────┘
-                          │
-                          ▼
-                  ┌────────────────┐
-                  │ LLM Provider   │
-                  │     Groq       │
-                  │                │
-                  │ GPT-OSS-120B   │
-                  └───────┬────────┘
-                          │
-                          ▼
-                  ┌────────────────┐
-                  │ Agent Tools    │
-                  └───────┬────────┘
-                          │
-                          ▼
-                  ┌────────────────┐
-                  │  Capabilities  │
-                  └───────┬────────┘
-                          │
-                          ▼
-                  ┌────────────────┐
-                  │   Execution    │
-                  │ SQLGlot +      │
-                  │ validation     │
-                  └───────┬────────┘
-                          │
-                          ▼
-                  ┌────────────────┐
-                  │   Connector    │
-                  │  SQLAlchemy    │
-                  └───────┬────────┘
-                          │
-                          ▼
-                     PostgreSQL
-
-
-     ┌─────────────────────────────────────────┐
-     │          Schema Intelligence            │
-     │                                         │
-     │ Discovery → Canonical Schema → SQLite  │
-     │       ↓                                 │
-     │ Schema Retrieval → Text Formatter       │
-     └─────────────────────────────────────────┘
-```
-
-## Developer's core implementation order
-
-If the team wants the **shortest path to a working prototype**, don't implement all 20 phases sequentially. Build in these milestones:
+Expose your capabilities through **MCP** where useful:
 
 ```text
-M1  Foundation + SQLite
- ↓
-M2  PostgreSQL Connector
- ↓
-M3  Automatic Schema Discovery
- ↓
-M4  Schema Registry + Descriptions
- ↓
-M5  Groq / GPT-OSS-120B
- ↓
-M6  Schema → Text
- ↓
-M7  LangGraph + Tools
- ↓
-M8  Natural Language → SQL
- ↓
-M9  SQL Validation + Execution
- ↓
-M10 CRUD + Verification
- ↓
-M11 API completion
- ↓
-M12 Testing / Hardening
+MCP Server
+ ├── Database tools
+ ├── Schema tools
+ ├── Analysis tools
+ └── Diagnostics
 ```
 
-**The first meaningful demo should happen around M8:**
+Your agent becomes capable of discovering standardized tools instead of depending entirely on hardcoded integrations.
 
-> Connect PostgreSQL → automatically discover schema → ask a natural-language question → LLM receives schema as text → generates SQL → system validates it → executes it → returns the result.
+---
 
-Everything after that improves **reliability, CRUD coverage, safety, and developer usability** rather than changing the fundamental architecture.
+# Phase 18 — Event-Driven Autonomy
+
+Move beyond:
+
+```text
+User → Agent
+```
+
+toward:
+
+```text
+Event → Agent
+```
+
+Examples:
+
+```text
+database change
+scheduled task
+threshold exceeded
+data anomaly
+failed operation
+user-defined trigger
+```
+
+Example:
+
+```text
+Every morning
+ ↓
+Agent inspects database
+ ↓
+Detects anomalies
+ ↓
+Analyzes
+ ↓
+Reports
+```
+
+---
+
+# Phase 19 — Evaluation System
+
+Record every agent trace.
+
+Measure:
+
+```text
+intent accuracy
+routing accuracy
+skill selection
+tool selection
+SQL correctness
+SQL safety
+plan quality
+execution success
+verification accuracy
+repair success
+memory usefulness
+latency
+token usage
+cost
+```
+
+Create a benchmark:
+
+```text
+100–500 CRUD tasks
++
+expected outcomes
++
+expected safety behavior
+```
+
+Run the benchmark after every architecture/model change.
+
+---
+
+# Phase 20 — Adaptive Intelligence
+
+Eventually allow the system to learn:
+
+```text
+Task
+ ↓
+Available models
+ ↓
+Model Router
+ ↓
+Execution
+ ↓
+Outcome
+ ↓
+Evaluation
+ ↓
+Routing statistics
+```
+
+Learn which model/strategy performs best for:
+
+```text
+simple CRUD
+complex queries
+data analysis
+cleanup
+diagnostics
+ambiguous requests
+large datasets
+```
+
+This creates a **model + strategy routing layer**.
+
+---
+
+# Target Architecture
+
+```text
+                         USER / EVENT
+                              │
+                              ▼
+                       INTENT MODEL
+                              │
+                              ▼
+                    COMPLEXITY + RISK
+                              │
+                              ▼
+                         AGENT ROUTER
+                              │
+             ┌────────────────┼────────────────┐
+             ▼                ▼                ▼
+          DIRECT           PLANNER          AGENT LOOP
+                              │                │
+                              └───────┬────────┘
+                                      ▼
+                               CONTEXT ENGINE
+                                      │
+                    ┌─────────────────┼─────────────────┐
+                    ▼                 ▼                 ▼
+                 MEMORY            SKILLS            SCHEMA
+                 RETRIEVAL        RETRIEVAL         RETRIEVAL
+                    │                 │                 │
+                    └─────────────────┼─────────────────┘
+                                      ▼
+                              TOOL RETRIEVAL
+                                      │
+                                      ▼
+                              TOOL SELECTION
+                                      │
+                                      ▼
+                               REASONING MODEL
+                                      │
+                                      ▼
+                                ACTION PLAN
+                                      │
+                                      ▼
+                              POLICY ENGINE
+                                      │
+                              ┌───────┴────────┐
+                              ▼                ▼
+                           APPROVED         APPROVAL
+                              │                │
+                              └───────┬────────┘
+                                      ▼
+                                  EXECUTION
+                                      │
+                                      ▼
+                                  OBSERVE
+                                      │
+                                      ▼
+                                  VERIFY
+                                      │
+                            ┌─────────┴─────────┐
+                            ▼                   ▼
+                           DONE               FAILED
+                            │                   │
+                            ▼                   ▼
+                         RESPONSE            REPAIR
+                                                │
+                                                └──→ REPLAN
+```
+
+## Build order
+
+```text
+01  AgentState redesign
+02  Intent + complexity + risk models
+03  Agent Router
+04  Model Registry / Model Router
+05  Skill Registry
+06  Tool Registry
+07  Tool/Skill retrieval
+08  Context Engine
+09  Planner
+10  Autonomous agent loop
+11  SQL intelligence
+12  Policy + safety engine
+13  Human approval
+14  Verification
+15  Self-repair
+16  Memory
+17  Evaluation/tracing
+18  Subagents
+19  MCP
+20  Event-driven autonomy
+21  Adaptive model/strategy routing
+```
+
+**Final target:** not a CRUD chatbot, but a **local autonomous database agent runtime** where the user provides a goal and the system independently determines the required knowledge, skills, tools, reasoning depth, execution plan, safety checks, actions, verification, and recovery path.
+
+---
+
+# Database Intelligence & Synchronization Addendum
+
+## Principle
+
+The agent maintains two strictly separate worlds:
+
+```text
+WORLD 1 — Target Database       WORLD 2 — Local Agent Store
+authoritative application data  database model, plans, memory, traces
+actual schema and constraints   SQLite-backed agent intelligence
+```
+
+Chat requests retrieve World 2 knowledge and never trigger target-database
+rediscovery. The target database remains authoritative; the local model is a
+versioned, refreshable representation of it.
+
+## Onboarding lifecycle
+
+```text
+Configure connection → secure credential store → fast/deep sync
+→ discover metadata → publish database knowledge → agent ready
+→ chat retrieves knowledge → explicit/manual sync when required
+```
+
+## New implementation milestones
+
+### M13 — Autonomous runtime foundation
+
+* [x] Expand `AgentState` with goal, constraints, complexity, risk, route, plan, actions, observations, approval, context, memory, and runtime counters.
+* [x] Implement deterministic intent, complexity, and risk assessment as an LLM-independent baseline.
+* [x] Implement an agent router (`direct`, `planned`, `autonomous`, `approval`).
+* [x] Add a role-based `ModelRegistry`; roles can initially share the configured LLM.
+* [x] Add local skill and tool registries with deterministic candidate retrieval.
+* [x] Add deterministic policy gating: destructive actions require approval and DDL is blocked.
+* [ ] Replace the existing deterministic LangGraph execution path with the bounded plan/act/observe/replan loop.
+* [ ] Add structured DAG plans, repair actions, and enforced iteration/token/tool-call budgets to the executing graph.
+* [ ] Add an approval-token API that can execute an exactly reviewed, short-lived proposed action.
+
+### M14 — Database intelligence store
+
+* [x] Keep agent state in a dedicated SQLite database, separate from the target database.
+* [x] Store database profiles, sync runs, versioned entity projections, authoritative relationship graph edges, and separate AI inferences.
+* [x] Preserve the distinction: `DATABASE FACT ≠ AI INFERENCE ≠ USER MEMORY`.
+* [x] Publish an `Agent Database Profile` with target type, supported capabilities, fingerprint, and feature flags.
+* [x] Implement `DatabaseKnowledgeService` for profile, table, relationship, column, capability, and relevant-schema retrieval.
+* [ ] Add conversation, episodic, semantic, procedural, user-memory, plan, approval, evaluation, and vector-index tables.
+* [ ] Add local vector retrieval/reranking (`sqlite-vec` initially) when lexical retrieval no longer provides sufficient recall.
+
+### M15 — Database synchronization
+
+* [x] Implement explicit fast/deep synchronization runs with audit status and schema fingerprints.
+* [x] Publish canonical schema snapshots and rebuild the local authoritative graph atomically on synchronization.
+* [x] Add low-confidence, explainable name-based semantic inferences, stored separately from facts.
+* [x] Ensure `/interactions` consumes stored schema intelligence and returns onboarding guidance when none exists.
+* [x] Expose explicit discovery, synchronization, and database-profile APIs.
+* [ ] Implement incremental change detection that avoids a full discovery when the schema fingerprint is unchanged.
+* [ ] Add safe, configurable data profiling (counts, null/distinct rates, ranges, distributions) without retaining raw sensitive data.
+* [ ] Discover and model views, functions, procedures, triggers, sequences, permissions, extensions, and engine-specific capabilities.
+
+### M16 — Credential boundary
+
+* [x] Remove database passwords from SQLite connection metadata.
+* [x] Store/retrieve/delete passwords through the OS credential store and inject them only for an in-memory connection attempt.
+* [ ] Add connection-level credential rotation and a production secret-store adapter for non-desktop deployment.
+
+## API additions
+
+```text
+POST /connections/{id}/discover       # initial fast onboarding sync
+POST /connections/{id}/sync?deep=true # explicit fast/deep refresh
+GET  /connections/{id}/profile        # non-secret agent database profile
+POST /interactions                    # retrieves knowledge; never rediscovers
+```
+
+## Current retrieval strategy
+
+The runtime uses deterministic local keyword retrieval for schema, skills, and
+tools. This deliberately avoids introducing a vector database before the
+stored corpus needs it; the interface is isolated so an embedded vector index
+and reranker can replace it later without changing agent callers.

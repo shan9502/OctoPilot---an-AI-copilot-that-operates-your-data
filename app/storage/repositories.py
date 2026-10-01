@@ -13,7 +13,16 @@ from typing import Sequence
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.exceptions import ConnectionNotFoundError, ExecutionNotFoundError, SchemaNotFoundError
-from app.storage.models import ConnectionModel, ExecutionModel, SchemaModel
+from app.storage.models import (
+    ConnectionModel,
+    DatabaseEntityModel,
+    DatabaseInferenceModel,
+    DatabaseProfileModel,
+    DatabaseRelationshipModel,
+    DatabaseSyncRunModel,
+    ExecutionModel,
+    SchemaModel,
+)
 
 
 class ConnectionRepository:
@@ -195,3 +204,130 @@ class ExecutionRepository:
                 .limit(limit)
                 .all()
             )
+
+
+class DatabaseKnowledgeRepository:
+    """Persistence boundary for the local database-world model.
+
+    Facts are projections of canonical schema discovery.  Inferences use a
+    different table so generated semantics can never silently become facts.
+    """
+
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        self._sf = session_factory
+
+    def get_profile(self, connection_id: str) -> DatabaseProfileModel | None:
+        with self._sf() as s:
+            return s.query(DatabaseProfileModel).filter_by(connection_id=connection_id).one_or_none()
+
+    def upsert_profile(self, connection_id: str, profile: dict) -> DatabaseProfileModel:
+        with self._sf() as s:
+            obj = s.query(DatabaseProfileModel).filter_by(connection_id=connection_id).one_or_none()
+            if obj is None:
+                obj = DatabaseProfileModel(connection_id=connection_id, database_type=profile["database_type"])
+                s.add(obj)
+            for key in (
+                "database_name", "database_type", "database_version", "server_version",
+                "driver_version", "schema_fingerprint",
+            ):
+                if key in profile:
+                    setattr(obj, key, profile[key] or "")
+            obj.capabilities_json = json.dumps(profile.get("capabilities", []))
+            obj.features_json = json.dumps(profile.get("features", {}))
+            obj.updated_at = datetime.now(timezone.utc)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
+    def start_sync(self, connection_id: str, sync_type: str, fingerprint_before: str = "") -> DatabaseSyncRunModel:
+        with self._sf() as s:
+            obj = DatabaseSyncRunModel(
+                connection_id=connection_id,
+                sync_type=sync_type,
+                fingerprint_before=fingerprint_before,
+            )
+            s.add(obj)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
+    def finish_sync(
+        self, sync_id: str, *, status: str, fingerprint_after: str = "", entities_discovered: int = 0,
+        error: str | None = None,
+    ) -> DatabaseSyncRunModel:
+        with self._sf() as s:
+            obj = s.get(DatabaseSyncRunModel, sync_id)
+            if obj is None:
+                raise ValueError(f"Sync run '{sync_id}' not found")
+            obj.status = status
+            obj.fingerprint_after = fingerprint_after
+            obj.entities_discovered = entities_discovered
+            obj.error = error
+            obj.completed_at = datetime.now(timezone.utc)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
+    def replace_authoritative_graph(self, connection_id: str, schema_version: int, schema_json: dict) -> None:
+        """Atomically replace the searchable graph projection for a new snapshot."""
+        with self._sf() as s:
+            s.query(DatabaseEntityModel).filter_by(connection_id=connection_id).delete()
+            s.query(DatabaseRelationshipModel).filter_by(connection_id=connection_id).delete()
+            for entity in schema_json.get("entities", []):
+                s.add(DatabaseEntityModel(
+                    connection_id=connection_id,
+                    schema_version=schema_version,
+                    namespace=entity.get("schema_name", "public"),
+                    name=entity["name"],
+                    entity_type=entity.get("entity_type", "table"),
+                    metadata_json=json.dumps(entity),
+                ))
+                for relationship in entity.get("relationships", []):
+                    s.add(DatabaseRelationshipModel(
+                        connection_id=connection_id,
+                        schema_version=schema_version,
+                        from_entity=relationship["from_entity"],
+                        from_field=relationship["from_field"],
+                        to_entity=relationship["to_entity"],
+                        to_field=relationship["to_field"],
+                        relationship_type=relationship.get("relationship_type", "many_to_one"),
+                    ))
+            for relationship in schema_json.get("relationships", []):
+                s.add(DatabaseRelationshipModel(
+                    connection_id=connection_id,
+                    schema_version=schema_version,
+                    from_entity=relationship["from_entity"],
+                    from_field=relationship["from_field"],
+                    to_entity=relationship["to_entity"],
+                    to_field=relationship["to_field"],
+                    relationship_type=relationship.get("relationship_type", "many_to_one"),
+                ))
+            s.commit()
+
+    def list_entities(self, connection_id: str) -> list[DatabaseEntityModel]:
+        with self._sf() as s:
+            return list(s.query(DatabaseEntityModel).filter_by(connection_id=connection_id).order_by(DatabaseEntityModel.name).all())
+
+    def list_relationships(self, connection_id: str, table_name: str | None = None) -> list[DatabaseRelationshipModel]:
+        with self._sf() as s:
+            query = s.query(DatabaseRelationshipModel).filter_by(connection_id=connection_id)
+            if table_name:
+                query = query.filter(
+                    (DatabaseRelationshipModel.from_entity == table_name)
+                    | (DatabaseRelationshipModel.to_entity == table_name)
+                )
+            return list(query.all())
+
+    def add_inference(
+        self, connection_id: str, *, subject_type: str, subject_name: str, inference_type: str,
+        value: str, confidence: float, source: str = "heuristic",
+    ) -> DatabaseInferenceModel:
+        with self._sf() as s:
+            obj = DatabaseInferenceModel(
+                connection_id=connection_id, subject_type=subject_type, subject_name=subject_name,
+                inference_type=inference_type, value=value, confidence=confidence, source=source,
+            )
+            s.add(obj)
+            s.commit()
+            s.refresh(obj)
+            return obj

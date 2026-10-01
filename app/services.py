@@ -20,11 +20,16 @@ from app.llm.groq import GroqProvider
 from app.logging import get_logger
 from app.schema.discovery.engine import SchemaDiscoveryEngine
 from app.schema.retrieval import SchemaRetriever
+from app.knowledge.service import DatabaseKnowledgeService
+from app.knowledge.sync import DatabaseSyncService
+from app.agent.runtime import AutonomousRuntime, ModelRegistry, default_skill_registry, default_tool_registry
+from app.secrets import CredentialStore
 from app.storage.models import init_db
 from app.storage.repositories import (
     ConnectionRepository,
     ExecutionRepository,
     SchemaRepository,
+    DatabaseKnowledgeRepository,
 )
 
 logger = get_logger(__name__)
@@ -42,6 +47,10 @@ class Services:
     schema_capability: SchemaCapability
     database_capability: DatabaseCapability
     validator: SQLValidator
+    knowledge: DatabaseKnowledgeService
+    sync: DatabaseSyncService
+    runtime: AutonomousRuntime
+    credentials: CredentialStore
     # Active connectors keyed by connection_id
     _connectors: dict[str, DatabaseConnector]
 
@@ -59,6 +68,15 @@ class Services:
             except Exception:
                 pass
 
+    def get_connection_metadata(self, connection_id: str) -> dict[str, Any]:
+        """Return target connection configuration with its password injected ephemerally."""
+        import json
+
+        connection = self.connection_repo.get(connection_id)
+        metadata = json.loads(connection.connection_metadata)
+        metadata["password"] = self.credentials.get_database_password(connection_id)
+        return metadata
+
 
 def create_services(settings: Settings) -> Services:
     """Bootstrap all application services."""
@@ -67,6 +85,7 @@ def create_services(settings: Settings) -> Services:
     connection_repo = ConnectionRepository(session_factory)
     schema_repo = SchemaRepository(session_factory)
     execution_repo = ExecutionRepository(session_factory)
+    knowledge_repo = DatabaseKnowledgeRepository(session_factory)
 
     # 2. LLM
     llm = GroqProvider(
@@ -81,6 +100,8 @@ def create_services(settings: Settings) -> Services:
     discovery_engine = SchemaDiscoveryEngine(schema_repo)
     retriever = SchemaRetriever()
     schema_capability = SchemaCapability(schema_repo, discovery_engine, retriever)
+    knowledge = DatabaseKnowledgeService(knowledge_repo, schema_repo, retriever)
+    sync = DatabaseSyncService(discovery_engine, schema_repo, knowledge_repo)
 
     # 4. Database capability
     database_capability = DatabaseCapability(
@@ -92,6 +113,12 @@ def create_services(settings: Settings) -> Services:
 
     # 5. Validator
     validator = SQLValidator(dialect="postgres")
+    runtime = AutonomousRuntime(
+        knowledge=knowledge,
+        models=ModelRegistry(settings.llm_model),
+        skills=default_skill_registry(),
+        tools=default_tool_registry(),
+    )
 
     logger.info("All services initialised")
 
@@ -104,5 +131,9 @@ def create_services(settings: Settings) -> Services:
         schema_capability=schema_capability,
         database_capability=database_capability,
         validator=validator,
+        knowledge=knowledge,
+        sync=sync,
+        runtime=runtime,
+        credentials=CredentialStore(),
         _connectors={},
     )

@@ -27,6 +27,8 @@ dependencies = [
     "sqlglot>=26.0.0",
     # Environment
     "python-dotenv>=1.1.0",
+    # OS-backed connection credential storage
+    "keyring>=25.0.0",
     # Async file uploads
     "python-multipart>=0.0.20",
 ]

@@ -35,10 +35,20 @@ def create_interaction_routes(services: Services) -> APIRouter:
             except ConnectionNotFoundError:
                 raise HTTPException(status_code=404, detail="Connection not found")
 
-            metadata = json.loads(conn_model.connection_metadata)
             connector = PostgreSQLConnector()
-            connector.connect(metadata)
+            connector.connect(services.get_connection_metadata(body.connection_id))
             services.register_connector(body.connection_id, connector)
+
+        # A chat request only consumes stored knowledge.  Onboarding/sync is
+        # explicit so repeated requests never rediscover the target database.
+        try:
+            assessment = services.runtime.assess(body.message)
+            runtime_context = services.runtime.build_context(body.connection_id, body.message)
+        except SchemaNotFoundError:
+            raise HTTPException(
+                status_code=409,
+                detail="Database is not onboarded. Run POST /connections/{id}/discover first.",
+            )
 
         # Build agent nodes wired to this connector
         nodes = AgentNodes(
@@ -54,6 +64,15 @@ def create_interaction_routes(services: Services) -> APIRouter:
         result = graph.invoke({
             "connection_id": body.connection_id,
             "user_request": body.message,
+            "goal": body.message,
+            "intent": assessment.intent,
+            "complexity": assessment.complexity.value,
+            "risk": assessment.risk.value,
+            "route": assessment.route.value,
+            "context": runtime_context,
+            "available_capabilities": runtime_context["capabilities"],
+            "selected_skills": runtime_context["skills"],
+            "selected_tools": runtime_context["tools"],
             "retry_count": 0,
         })
 

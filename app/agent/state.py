@@ -15,13 +15,30 @@ class AgentState(TypedDict, total=False):
     # ── Inputs ──
     connection_id: str
     user_request: str
+    goal: str
+    constraints: dict[str, Any]
 
     # ── Intent ──
-    intent: str  # read | create | update | delete | clarification | error
+    intent: str  # read | create | update | delete | analysis | diagnostic | cleanup
     intent_details: dict[str, Any]
+    complexity: str  # simple | medium | complex
+    risk: str  # safe | moderate | high | critical
+    route: str  # direct | planned | autonomous | approval
 
     # ── Schema ──
     schema_context: str  # formatted schema text for the LLM
+    context: dict[str, Any]
+    available_capabilities: list[str]
+    selected_skills: list[str]
+    selected_tools: list[str]
+    memory: list[dict[str, Any]]
+
+    # ── Planning / observations ──
+    plan: list[dict[str, Any]]
+    current_step: int
+    actions: list[dict[str, Any]]
+    observations: list[dict[str, Any]]
+    approval: dict[str, Any]
 
     # ── SQL Generation ──
     generated_sql: str
@@ -44,7 +61,10 @@ class AgentState(TypedDict, total=False):
 
     # ── Response ──
     final_response: str
+    final_answer: str
 
     # ── Control ──
     error: str
     retry_count: int
+    replan_count: int
+    tool_calls: int

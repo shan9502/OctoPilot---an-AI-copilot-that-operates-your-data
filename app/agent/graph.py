@@ -32,6 +32,7 @@ def build_agent_graph(nodes: AgentNodes) -> StateGraph:
     graph.add_node("respond", nodes.generate_response)
     graph.add_node("handle_error", nodes.handle_error)
     graph.add_node("handle_clarification", nodes.handle_clarification)
+    graph.add_node("handle_approval", nodes.handle_approval)
 
     # ── Entry ──────────────────────────────────────────────────────────
     graph.set_entry_point("get_schema")
@@ -62,13 +63,14 @@ def build_agent_graph(nodes: AgentNodes) -> StateGraph:
     graph.add_conditional_edges(
         "validate_sql",
         _route_after_validation,
-        {"execute": "execute_sql", "error": "handle_error"},
+        {"execute": "execute_sql", "approval": "handle_approval", "error": "handle_error"},
     )
 
     graph.add_edge("execute_sql", "respond")
     graph.add_edge("respond", END)
     graph.add_edge("handle_error", END)
     graph.add_edge("handle_clarification", END)
+    graph.add_edge("handle_approval", END)
 
     return graph
 
@@ -107,4 +109,9 @@ def _route_after_validation(state: AgentState) -> str:
         errors = state.get("validation_errors", [])
         logger.warning("SQL validation failed: %s", errors)
         return "error"
+    # `route` is produced before the model is called.  It is a deterministic
+    # policy decision, so the model cannot lower the safety bar by changing
+    # its intent label.  SQLGlot may add additional confirmation requirements.
+    if state.get("route") == "approval" or state.get("requires_confirmation"):
+        return "approval"
     return "execute"

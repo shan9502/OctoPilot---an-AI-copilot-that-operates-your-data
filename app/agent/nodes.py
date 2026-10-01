@@ -247,3 +247,15 @@ class AgentNodes:
             return {
                 "final_response": "I need more information to process your request. Could you please be more specific?"
             }
+
+    def handle_approval(self, state: AgentState) -> dict[str, Any]:
+        """Stop before a policy-gated action; approval is never inferred from text."""
+        reason = state.get("confirmation_reason") or "This operation requires explicit approval."
+        sql = state.get("generated_sql", "")
+        return {
+            "approval": {"required": True, "reason": reason, "sql": sql},
+            "final_response": (
+                f"I prepared an operation but did not execute it. {reason} "
+                "Review the proposed SQL; explicit approval execution is the next workflow to add."
+            ),
+        }

@@ -94,6 +94,93 @@ class ExecutionModel(Base):
     connection = relationship("ConnectionModel", back_populates="executions")
 
 
+# ── Database intelligence ─────────────────────────────────────────────────
+# These records mirror *knowledge about* the target database.  They never
+# contain target business rows or connection passwords.
+
+
+class DatabaseProfileModel(Base):
+    """Stable, authoritative identity and capability profile for a target DB."""
+
+    __tablename__ = "database_profiles"
+
+    id = Column(String(32), primary_key=True, default=_new_id)
+    connection_id = Column(String(32), ForeignKey("connections.id", ondelete="CASCADE"), nullable=False, unique=True)
+    database_name = Column(String(255), nullable=False, default="")
+    database_type = Column(String(50), nullable=False)
+    database_version = Column(String(255), nullable=False, default="")
+    server_version = Column(String(255), nullable=False, default="")
+    driver_version = Column(String(255), nullable=False, default="")
+    capabilities_json = Column(Text, nullable=False, default="[]")
+    features_json = Column(Text, nullable=False, default="{}")
+    schema_fingerprint = Column(String(64), nullable=False, default="")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+class DatabaseSyncRunModel(Base):
+    """Audit record for a fast or deep synchronization run."""
+
+    __tablename__ = "database_sync_runs"
+
+    id = Column(String(32), primary_key=True, default=_new_id)
+    connection_id = Column(String(32), ForeignKey("connections.id", ondelete="CASCADE"), nullable=False)
+    sync_type = Column(String(20), nullable=False)  # fast | deep
+    status = Column(String(20), nullable=False, default="running")
+    fingerprint_before = Column(String(64), nullable=False, default="")
+    fingerprint_after = Column(String(64), nullable=False, default="")
+    entities_discovered = Column(Integer, nullable=False, default=0)
+    error = Column(Text, nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class DatabaseEntityModel(Base):
+    """Authoritative, searchable projection of an entity in a schema snapshot."""
+
+    __tablename__ = "database_entities"
+
+    id = Column(String(32), primary_key=True, default=_new_id)
+    connection_id = Column(String(32), ForeignKey("connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    schema_version = Column(Integer, nullable=False)
+    namespace = Column(String(255), nullable=False, default="public")
+    name = Column(String(255), nullable=False)
+    entity_type = Column(String(50), nullable=False, default="table")
+    metadata_json = Column(Text, nullable=False, default="{}")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class DatabaseRelationshipModel(Base):
+    """Authoritative foreign-key graph edge for a target database."""
+
+    __tablename__ = "database_relationships"
+
+    id = Column(String(32), primary_key=True, default=_new_id)
+    connection_id = Column(String(32), ForeignKey("connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    schema_version = Column(Integer, nullable=False)
+    from_entity = Column(String(255), nullable=False)
+    from_field = Column(String(255), nullable=False)
+    to_entity = Column(String(255), nullable=False)
+    to_field = Column(String(255), nullable=False)
+    relationship_type = Column(String(50), nullable=False, default="many_to_one")
+
+
+class DatabaseInferenceModel(Base):
+    """Non-authoritative semantic inference, deliberately separate from facts."""
+
+    __tablename__ = "database_inferences"
+
+    id = Column(String(32), primary_key=True, default=_new_id)
+    connection_id = Column(String(32), ForeignKey("connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    subject_type = Column(String(50), nullable=False)  # entity | field | relationship
+    subject_name = Column(String(512), nullable=False)
+    inference_type = Column(String(100), nullable=False)
+    value = Column(Text, nullable=False)
+    confidence = Column(Float, nullable=False, default=0.0)
+    source = Column(String(50), nullable=False, default="heuristic")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
 # ── Engine & Session ───────────────────────────────────────────────────────
 
 

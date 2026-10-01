@@ -43,6 +43,31 @@ class ConnectionTestResponse(BaseModel):
     message: str
 
 
+class DatabaseSyncResponse(BaseModel):
+    """Outcome of publishing target database intelligence locally."""
+
+    sync_id: str
+    sync_type: str
+    status: str
+    changed: bool
+    schema_version: int
+    schema_fingerprint: str
+    entities_discovered: int
+
+
+class DatabaseProfileResponse(BaseModel):
+    """Non-secret target database profile known to the agent."""
+
+    database_name: str
+    database_type: str
+    database_version: str
+    server_version: str
+    driver_version: str
+    capabilities: list[str]
+    features: dict[str, Any]
+    schema_fingerprint: str
+
+
 # ── Schema ─────────────────────────────────────────────────────────────────
 
 

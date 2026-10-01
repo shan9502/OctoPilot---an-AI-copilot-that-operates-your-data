@@ -10,6 +10,8 @@ from app.api.schemas.api_schemas import (
     ConnectionCreate,
     ConnectionResponse,
     ConnectionTestResponse,
+    DatabaseProfileResponse,
+    DatabaseSyncResponse,
     SchemaResponse,
 )
 from app.connectors.sql.postgresql import PostgreSQLConnector
@@ -35,7 +37,6 @@ def create_connection_routes(services: Services) -> APIRouter:
             "port": body.port,
             "database": body.database,
             "user": body.user,
-            "password": body.password,
             "sslmode": body.sslmode,
         }
         conn = services.connection_repo.create(
@@ -43,6 +44,13 @@ def create_connection_routes(services: Services) -> APIRouter:
             database_type=body.database_type,
             connection_metadata=metadata,
         )
+        try:
+            services.credentials.put_database_password(conn.id, body.password)
+        except Exception:
+            # Do not leave a metadata-only connection if the credential store
+            # rejected the required secret.
+            services.connection_repo.delete(conn.id)
+            raise
         return ConnectionResponse(
             id=conn.id,
             name=conn.name,
@@ -92,7 +100,7 @@ def create_connection_routes(services: Services) -> APIRouter:
         except ConnectionNotFoundError:
             raise HTTPException(status_code=404, detail="Connection not found")
 
-        metadata = json.loads(conn_model.connection_metadata)
+        metadata = services.get_connection_metadata(connection_id)
         connector = PostgreSQLConnector()
         try:
             connector.connect(metadata)
@@ -124,12 +132,13 @@ def create_connection_routes(services: Services) -> APIRouter:
             except ConnectionNotFoundError:
                 raise HTTPException(status_code=404, detail="Connection not found")
 
-            metadata = json.loads(conn_model.connection_metadata)
+            metadata = services.get_connection_metadata(connection_id)
             connector = PostgreSQLConnector()
             connector.connect(metadata)
             services.register_connector(connection_id, connector)
 
-        schema = services.schema_capability.discover(connector, connection_id)
+        sync_result = services.sync.sync(connector, connection_id, sync_type="fast")
+        schema = services.schema_capability.get_schema(connection_id)
         schema_model = services.schema_repo.get_latest(connection_id)
 
         return SchemaResponse(
@@ -139,6 +148,30 @@ def create_connection_routes(services: Services) -> APIRouter:
             discovery_status=schema_model.discovery_status,
             schema_data=schema.model_dump(),
         )
+
+    @router.post("/{connection_id}/sync", response_model=DatabaseSyncResponse)
+    def synchronize_database(connection_id: str, deep: bool = False):
+        """Refresh local database intelligence; discovery is never done by chat requests."""
+        connector = services.get_connector(connection_id)
+        if not connector:
+            try:
+                services.connection_repo.get(connection_id)
+            except ConnectionNotFoundError:
+                raise HTTPException(status_code=404, detail="Connection not found")
+            connector = PostgreSQLConnector()
+            connector.connect(services.get_connection_metadata(connection_id))
+            services.register_connector(connection_id, connector)
+        return DatabaseSyncResponse.model_validate(
+            services.sync.sync(connector, connection_id, sync_type="deep" if deep else "fast")
+        )
+
+    @router.get("/{connection_id}/profile", response_model=DatabaseProfileResponse)
+    def get_database_profile(connection_id: str):
+        """Return the local, non-secret database profile used by the agent."""
+        profile = services.knowledge.get_database_profile(connection_id)
+        if profile is None:
+            raise HTTPException(status_code=404, detail="No profile found. Run discovery first.")
+        return DatabaseProfileResponse.model_validate(profile)
 
     @router.get("/{connection_id}/schema", response_model=SchemaResponse)
     def get_schema(connection_id: str):
@@ -164,6 +197,7 @@ def create_connection_routes(services: Services) -> APIRouter:
         """Delete a connection and its associated data."""
         try:
             services.remove_connector(connection_id)
+            services.credentials.delete_database_password(connection_id)
             services.connection_repo.delete(connection_id)
         except ConnectionNotFoundError:
             raise HTTPException(status_code=404, detail="Connection not found")
