@@ -1,8 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Send,
-  Sparkles,
-  Bot,
   User,
   ShieldAlert,
   CheckCircle,
@@ -19,6 +17,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { QueryResultsDrawer } from './QueryResultsDrawer';
 import { TechnicalDetailsDrawer } from './TechnicalDetailsDrawer';
 import { TokenBadge } from './TokenBadge';
+import { FluffyAvatar, determineMessageFluffyState } from './FluffyAvatar';
 
 interface ChatInterfaceProps {
   messages: ChatMessage[];
@@ -142,6 +141,10 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
           )}
         </div>
         <div className="chat-header-info-right">
+          <div className="chat-header-fluffy-status">
+            <FluffyAvatar state={isLoading ? 'work' : 'idle'} size={24} interactive />
+            <span className="chat-fluffy-status-text">Fluffy: {isLoading ? 'thinking...' : 'ready'}</span>
+          </div>
           <span className="chat-conn-status-badge">
             <span className="chat-conn-status-dot" />
             <span className="chat-conn-name">{activeConnectionName || 'Target Database'}</span>
@@ -156,8 +159,13 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
       <div className="chat-messages-area">
         {messages.length === 0 ? (
           <div className="chat-welcome-state">
-            <div className="welcome-avatar">
-              <Sparkles size={32} className="text-indigo-400" />
+            <div className="welcome-avatar-fluffy">
+              <FluffyAvatar
+                state="wave"
+                size={96}
+                interactive
+                title="Hello! I'm Fluffy, your database assistant. Click me for fun reactions!"
+              />
             </div>
             <h2>Executive Operations Studio</h2>
             <p className="welcome-description">
@@ -215,8 +223,8 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 key={msg.id}
                 className={`message-row ${isUser ? 'message-user' : 'message-assistant'}`}
               >
-                <div className="message-avatar">
-                  {isUser ? <User size={16} /> : <Bot size={16} />}
+                <div className={`message-avatar ${!isUser ? 'message-avatar-fluffy-assistant' : ''}`}>
+                  {isUser ? <User size={16} /> : <FluffyAvatar state={determineMessageFluffyState(msg)} size={34} />}
                 </div>
 
                 <div className="message-bubble-wrapper">
@@ -308,14 +316,14 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
         {/* Loading typing bubble */}
         {isLoading && (
-          <div className="message-row message-assistant">
-            <div className="message-avatar">
-              <Bot size={16} />
+          <div className="message-row message-assistant message-thinking">
+            <div className="message-avatar message-avatar-fluffy-assistant">
+              <FluffyAvatar state="thinking" size={34} />
             </div>
             <div className="message-bubble-wrapper">
               <div className="typing-indicator-bubble">
                 <RefreshCw size={14} className="spin-icon text-indigo-400" />
-                <span>Agent analyzing database schema &amp; executing...</span>
+                <span>Fluffy is analyzing database schema &amp; executing...</span>
               </div>
             </div>
           </div>

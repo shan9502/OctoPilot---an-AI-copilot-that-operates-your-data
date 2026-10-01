@@ -5,13 +5,13 @@ import {
   RefreshCw,
   MessageSquare,
   Layers,
-  Sparkles,
   Settings2,
 } from 'lucide-react';
 
 import type { Connection, InteractionTokenUsage } from '../types';
 
 import { TokenBadge } from './TokenBadge';
+import { FluffyAvatar } from './FluffyAvatar';
 
 interface NavbarProps {
   connections: Connection[];
@@ -42,8 +42,8 @@ export const Navbar: React.FC<NavbarProps> = ({
     <header className="app-navbar">
       {/* Brand */}
       <div className="navbar-brand">
-        <div className="brand-logo">
-          <Sparkles size={20} className="text-indigo-400" />
+        <div className="brand-logo brand-logo-fluffy">
+          <FluffyAvatar state="idle" size={28} interactive title="Fluffy Database Agent" />
         </div>
         <div className="brand-text">
           <span className="brand-title">Agentic Database Studio</span>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fluffy avatar demo</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;padding:32px;background:#faf9f5;color:#1f2a44;transition:background .2s,color .2s}
+  body.dark{background:#1b2236;color:#e8ecf5}
+  .stage{display:flex;gap:32px;align-items:center;flex-wrap:wrap;max-width:900px;margin:0 auto}
+  #agent{width:220px;height:220px}
+  .btns{display:flex;flex-wrap:wrap;gap:8px;flex:1;min-width:260px}
+  button{font:inherit;padding:6px 12px;border-radius:999px;border:1px solid #c9ced9;background:transparent;color:inherit;cursor:pointer}
+  button:hover{background:rgba(120,130,160,.15)}
+  h1{font-size:20px;max-width:900px;margin:0 auto 20px}
+  .row{max-width:900px;margin:20px auto 0;font-size:14px}
+</style></head>
+<body>
+<h1>Fluffy agent avatar</h1>
+<div class="stage">
+  <img id="agent" alt="Agent avatar">
+  <div class="btns" id="btns"></div>
+</div>
+<div class="row"><button id="bg">Toggle dark background</button></div>
+<script src="avatar.js"></script>
+<script>
+  const avatar = new FluffyAvatar(document.getElementById('agent'), { path: 'webp', ext: 'webp' });
+  const box = document.getElementById('btns');
+  avatar.states.forEach(s => {
+    const b = document.createElement('button'); b.textContent = s.replace('_',' ');
+    b.onclick = () => avatar.set(s); box.appendChild(b);
+  });
+  document.getElementById('bg').onclick = () => document.body.classList.toggle('dark');
+</script>
+</body></html>

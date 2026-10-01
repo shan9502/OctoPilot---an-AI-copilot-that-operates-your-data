@@ -8,13 +8,13 @@ import {
   RotateCcw,
   X,
   User,
-  Bot,
   History,
   Plus,
   AlertCircle,
 } from "lucide-react";
 import type { ConversationMessage, ConversationSummary } from "../types";
 import { api } from "../api";
+import { FluffyAvatar } from "./FluffyAvatar";
 
 interface ConversationHistoryProps {
   connectionId: string | null;
@@ -243,7 +243,7 @@ export const ConversationHistory: React.FC<ConversationHistoryProps> = ({
                               {m.role === "user" ? (
                                 <User size={10} />
                               ) : (
-                                <Bot size={10} />
+                                <FluffyAvatar state="idle" size={14} />
                               )}
                             </span>
                             <p className="conv-msg-content">
