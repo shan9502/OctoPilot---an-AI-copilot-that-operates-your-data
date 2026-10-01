@@ -58,6 +58,8 @@ class AgentState(TypedDict, total=False):
 
     # ── Execution ──
     execution_result: dict[str, Any]
+    raw_execution_result: dict[str, Any]
+    normalized_result: dict[str, Any]
     execution_id: str
 
     # ── Verification ──
@@ -66,9 +68,12 @@ class AgentState(TypedDict, total=False):
     # ── Response ──
     final_response: str
     final_answer: str
+    response_generation_error: str
 
     # ── Control ──
     error: str
+    tool_error: str
+    llm_error: str
     retry_count: int
     replan_count: int
     tool_calls: int

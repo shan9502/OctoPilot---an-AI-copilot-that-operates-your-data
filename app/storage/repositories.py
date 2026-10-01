@@ -196,7 +196,11 @@ class ExecutionRepository:
                 raise ExecutionNotFoundError(f"Execution '{execution_id}' not found")
             obj.status = status
             obj.rows_affected = rows_affected
-            obj.result_json = json.dumps(result_json) if result_json is not None else None
+            try:
+                obj.result_json = json.dumps(result_json, default=str) if result_json is not None else None
+            except Exception as dump_err:
+                logger.warning("Failed to serialize execution result_json: %s", dump_err)
+                obj.result_json = json.dumps({"serialization_error": str(dump_err)})
             obj.duration_ms = duration_ms
             obj.error = error
             s.commit()

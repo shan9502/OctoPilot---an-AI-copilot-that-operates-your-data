@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.connectors.normalization import normalize_row, normalize_rows, normalize_value
 from app.schema.models import DatabaseSchema
 
 
@@ -19,10 +20,20 @@ class QueryResult:
 
     columns: list[str] = field(default_factory=list)
     rows: list[dict[str, Any]] = field(default_factory=list)
+    raw_rows: list[dict[str, Any]] = field(default_factory=list)
     row_count: int = 0
     rows_affected: int = 0
     duration_ms: float = 0.0
     error: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.raw_rows and self.rows:
+            self.raw_rows = [dict(r) for r in self.rows]
+        if self.rows:
+            self.rows = normalize_rows(self.rows)
+        if not self.row_count and self.rows:
+            self.row_count = len(self.rows)
+
 
 
 class DatabaseConnector(ABC):

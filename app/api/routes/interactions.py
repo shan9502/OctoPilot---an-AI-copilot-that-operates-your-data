@@ -260,6 +260,17 @@ def create_interaction_routes(services: Services) -> APIRouter:
                         safety_report=safety_report.to_dict(),
                         verification_report=verification,
                         error=execution.get("error"),
+                        tool_error=execution.get("error") if execution.get("status") == "error" else None,
+                        raw_execution_result={
+                            "columns": execution.get("columns", []),
+                            "rows": execution.get("raw_rows", []),
+                            "row_count": execution.get("row_count", 0),
+                        } if execution.get("raw_rows") is not None else None,
+                        normalized_result={
+                            "columns": execution.get("columns", []),
+                            "rows": execution.get("rows", []),
+                            "row_count": execution.get("row_count", 0),
+                        } if execution.get("rows") is not None else None,
                     ),
                 )
 
@@ -360,6 +371,11 @@ def create_interaction_routes(services: Services) -> APIRouter:
                     safety_report=result.get("safety_report"),
                     verification_report=result.get("verification_result"),
                     error=result.get("error"),
+                    tool_error=result.get("tool_error"),
+                    llm_error=result.get("llm_error"),
+                    response_generation_error=result.get("response_generation_error"),
+                    raw_execution_result=result.get("raw_execution_result"),
+                    normalized_result=result.get("normalized_result"),
                 ),
             )
         finally:

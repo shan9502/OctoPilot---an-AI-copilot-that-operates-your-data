@@ -32,6 +32,39 @@ from app.logging import get_logger
 logger = get_logger(__name__)
 
 
+def format_verified_result(
+    columns: list[str],
+    rows: list[dict[str, Any]],
+    rows_affected: int = 0,
+    intent: str = "",
+) -> str:
+    """Format verified database results cleanly when LLM response generation fails."""
+    if not rows:
+        if intent in ("update", "delete", "create"):
+            action = "created" if intent == "create" else ("updated" if intent == "update" else "deleted")
+            return f"Done — the operation completed successfully ({rows_affected} record(s) {action})."
+        return "The query ran successfully, but no matching records were found."
+
+    if len(rows) == 1:
+        row = rows[0]
+        lines = ["Here is the verified record from the database:"]
+        for col in columns:
+            val = row.get(col)
+            val_str = "null" if val is None else str(val)
+            lines.append(f"- **{col}**: {val_str}")
+        return "\n".join(lines)
+
+    lines = [f"Retrieved {len(rows)} verified record(s):", ""]
+    header = "| " + " | ".join(columns) + " |"
+    divider = "| " + " | ".join(["---"] * len(columns)) + " |"
+    lines.append(header)
+    lines.append(divider)
+    for row in rows[:50]:
+        row_vals = ["null" if row.get(c) is None else str(row.get(c)) for c in columns]
+        lines.append("| " + " | ".join(row_vals) + " |")
+    return "\n".join(lines)
+
+
 class AgentNodes:
     """Stateful collection of node functions wired to application services.
 
@@ -259,10 +292,39 @@ class AgentNodes:
             trace_id=trace_id,
         )
 
+        if result.get("status") == "success":
+            observer.log_raw_execution(
+                connection_id=state["connection_id"],
+                row_count=result.get("row_count", 0),
+                columns=result.get("columns", []),
+                raw_rows=result.get("raw_rows", []),
+                trace_id=trace_id,
+            )
+            observer.log_normalized_result(
+                connection_id=state["connection_id"],
+                row_count=result.get("row_count", 0),
+                columns=result.get("columns", []),
+                rows=result.get("rows", []),
+                trace_id=trace_id,
+            )
+
         updates: dict[str, Any] = {
             "execution_result": result,
+            "raw_execution_result": {
+                "columns": result.get("columns", []),
+                "rows": result.get("raw_rows", []),
+                "row_count": result.get("row_count", 0),
+            },
+            "normalized_result": {
+                "columns": result.get("columns", []),
+                "rows": result.get("rows", []),
+                "row_count": result.get("row_count", 0),
+            },
             "execution_id": result.get("execution_id", ""),
         }
+
+        if result.get("status") == "error":
+            updates["tool_error"] = result.get("error")
 
         safety_data = state.get("safety_report")
         if safety_data:
@@ -364,30 +426,41 @@ class AgentNodes:
         except Exception as e:
             logger.error("Response generation failed: %s", e)
             observer.log_error(node="respond", error_type=type(e).__name__, message=str(e), trace_id=trace_id)
-            # Warm, non-technical fallback
+            observer.log_response_error(error_type=type(e).__name__, message=str(e), fallback_used=True, trace_id=trace_id)
             if execution.get("status") == "success":
-                intent = state.get("intent", "")
-                if intent == "create":
-                    return {"final_response": "Done — I've added the new record for you."}
-                elif intent == "delete":
-                    return {"final_response": "Done — I've removed that record for you."}
-                elif intent == "update":
-                    return {"final_response": "Done — I've updated the record for you."}
-                return {"final_response": "Done — the operation completed successfully."}
-            return {"final_response": "I could not complete that request. No changes were made."}
+                verified_text = format_verified_result(
+                    columns=execution.get("columns", []),
+                    rows=execution.get("rows", []),
+                    rows_affected=execution.get("rows_affected", 0),
+                    intent=state.get("intent", ""),
+                )
+                return {
+                    "final_response": verified_text,
+                    "llm_error": str(e),
+                    "response_generation_error": str(e),
+                }
+            return {
+                "final_response": "I could not complete that request. No changes were made.",
+                "llm_error": str(e),
+                "response_generation_error": str(e),
+            }
 
     # ── Error / Clarification / Safety Blockers ────────────────────────
 
     def handle_error(self, state: AgentState) -> dict[str, Any]:
         """Handle errors by generating a user-friendly message."""
         trace_id = state.get("trace_id")
+        error_msg = state.get("error", "An error occurred during execution")
         observer.log_error(
             node="handle_error",
             error_type="ExecutionError",
-            message=state.get("error", "An error occurred during execution"),
+            message=error_msg,
             trace_id=trace_id,
         )
-        return {"final_response": "I could not complete that request. Nothing was changed."}
+        return {
+            "final_response": "I could not complete that request. Nothing was changed.",
+            "tool_error": state.get("tool_error") or error_msg,
+        }
 
     def handle_validation_findings(self, state: AgentState) -> dict[str, Any]:
         """Explain pre-write safety blockers clearly to the user without executing."""

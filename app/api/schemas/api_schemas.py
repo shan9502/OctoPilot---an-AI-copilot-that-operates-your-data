@@ -220,6 +220,11 @@ class InteractionTechnicalDetails(BaseModel):
     verification_report: dict[str, Any] | None = None
     token_usage: InteractionTokenUsage | None = None
     error: str | None = None
+    tool_error: str | None = None
+    llm_error: str | None = None
+    response_generation_error: str | None = None
+    raw_execution_result: dict[str, Any] | None = None
+    normalized_result: dict[str, Any] | None = None
 
 
 class InteractionResponse(BaseModel):

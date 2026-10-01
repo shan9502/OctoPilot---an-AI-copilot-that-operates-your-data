@@ -366,6 +366,67 @@ class AgentObserver:
         level = "ERROR" if status != "success" else "INFO"
         return self.emit("DATABASE", "execute", trace_id=trace_id, level=level, **attrs)
 
+    def log_raw_execution(
+        self,
+        *,
+        connection_id: str,
+        row_count: int,
+        columns: list[str],
+        raw_rows: list[dict[str, Any]] | None = None,
+        trace_id: str | None = None,
+    ) -> AgentEvent:
+        """Log raw execution output returned directly by connector before normalization."""
+        sample_preview = summarize_payload(str(raw_rows[:2]) if raw_rows else "[]", 60)
+        return self.emit(
+            "RAW_EXEC",
+            "result",
+            trace_id=trace_id,
+            conn_id=connection_id,
+            cols=columns,
+            row_count=row_count,
+            sample=sample_preview,
+        )
+
+    def log_normalized_result(
+        self,
+        *,
+        connection_id: str,
+        row_count: int,
+        columns: list[str],
+        rows: list[dict[str, Any]] | None = None,
+        trace_id: str | None = None,
+    ) -> AgentEvent:
+        """Log normalized JSON-safe / LLM-safe execution result."""
+        sample_preview = summarize_payload(str(rows[:2]) if rows else "[]", 60)
+        return self.emit(
+            "NORMALIZED",
+            "result",
+            trace_id=trace_id,
+            conn_id=connection_id,
+            cols=columns,
+            row_count=row_count,
+            sample=sample_preview,
+        )
+
+    def log_response_error(
+        self,
+        *,
+        error_type: str,
+        message: str,
+        fallback_used: bool = True,
+        trace_id: str | None = None,
+    ) -> AgentEvent:
+        """Log LLM response generation failure separately from database or tool errors."""
+        return self.emit(
+            "RESPONSE_ERR",
+            "llm_failed",
+            trace_id=trace_id,
+            level="ERROR",
+            error_type=error_type,
+            msg=summarize_payload(message, 50),
+            fallback_used=fallback_used,
+        )
+
     def log_verification(
         self,
         *,

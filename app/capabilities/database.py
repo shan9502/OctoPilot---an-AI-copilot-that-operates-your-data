@@ -58,20 +58,29 @@ class DatabaseCapability:
             )
             duration_ms = (time.perf_counter() - start) * 1000
 
-            self._repo.complete(
-                execution.id,
-                status="success",
-                rows_affected=result.rows_affected,
-                result_json=result.rows if result.rows else None,
-                duration_ms=duration_ms,
-            )
+            try:
+                self._repo.complete(
+                    execution.id,
+                    status="success",
+                    rows_affected=result.rows_affected,
+                    result_json=result.rows if result.rows else None,
+                    duration_ms=duration_ms,
+                )
+            except Exception as repo_exc:
+                logger.warning(
+                    "Failed to record completion in execution repo for %s: %s",
+                    execution.id,
+                    repo_exc,
+                )
 
+            raw_rows = getattr(result, "raw_rows", result.rows)
             has_more = len(result.rows) >= self._max_rows
             return {
                 "execution_id": execution.id,
                 "status": "success",
                 "columns": result.columns,
                 "rows": result.rows,
+                "raw_rows": raw_rows,
                 "row_count": result.row_count,
                 "rows_affected": result.rows_affected,
                 "has_more": has_more,
@@ -85,12 +94,19 @@ class DatabaseCapability:
 
         except Exception as exc:
             duration_ms = (time.perf_counter() - start) * 1000
-            self._repo.complete(
-                execution.id,
-                status="error",
-                duration_ms=duration_ms,
-                error=str(exc),
-            )
+            try:
+                self._repo.complete(
+                    execution.id,
+                    status="error",
+                    duration_ms=duration_ms,
+                    error=str(exc),
+                )
+            except Exception as repo_exc:
+                logger.warning(
+                    "Failed to record error in execution repo for %s: %s",
+                    execution.id,
+                    repo_exc,
+                )
             return {
                 "execution_id": execution.id,
                 "status": "error",

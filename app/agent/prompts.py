@@ -167,6 +167,11 @@ CRITICAL COMMUNICATION GUIDELINES:
 5. LARGE DATASETS & EDGE CASES:
    - If 50 records were returned and more may be available, naturally mention that the top 50 are shown, and the user can ask to view more or filter down.
    - If no records match or an issue occurred, explain it conversationally and helpfully without technical error traces.
+6. STRICT FACTUALITY & ERROR REPORTING:
+   - Base your message strictly on the actual Result data provided above.
+   - NEVER invent, speculate, or fabricate technical errors or system problems (such as "technical hiccup", "date formatting issue", "serialization glitch", or "date parsing error") unless that EXACT error explicitly appears in the Result field.
+   - If the database returned records, present and discuss those records directly.
+   - When asked what problem occurred during searching, inspect the Result: if the operation was successful and has records, state clearly that the search succeeded without any problem.
 """
 
 

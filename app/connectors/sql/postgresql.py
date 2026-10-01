@@ -14,6 +14,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.connectors.base import DatabaseConnector, QueryResult
+from app.connectors.normalization import normalize_rows
 from app.exceptions import ConnectionError, QueryTimeoutError, SQLExecutionError
 from app.logging import get_logger
 from app.schema.models import (
@@ -170,11 +171,13 @@ class PostgreSQLConnector(DatabaseConnector):
                 # SELECT-like statements return rows
                 if result.returns_rows:
                     columns = list(result.keys())
-                    rows = [dict(row._mapping) for row in result.fetchmany(max_rows or 1000)]
+                    raw_rows = [dict(row._mapping) for row in result.fetchmany(max_rows or 1000)]
+                    normalized_rows = normalize_rows(raw_rows)
                     return QueryResult(
                         columns=columns,
-                        rows=rows,
-                        row_count=len(rows),
+                        rows=normalized_rows,
+                        raw_rows=raw_rows,
+                        row_count=len(normalized_rows),
                         duration_ms=duration_ms,
                     )
                 else:
