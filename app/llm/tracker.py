@@ -64,7 +64,7 @@ def record_response_tokens(response: LLMResponse, default_model: str = "") -> No
     """Safely register token usage from an LLMResponse into the active token tracker."""
     if getattr(response, "_tokens_recorded", False):
         return
-    setattr(response, "_tokens_recorded", True)
+    response._tokens_recorded = True
 
     tracker = active_token_tracker.get()
     if tracker is None:

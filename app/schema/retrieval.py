@@ -13,11 +13,15 @@ from app.schema.models import DatabaseSchema
 class SchemaRetriever:
     """Retrieve and format schema context for the LLM."""
 
-    def retrieve(self, schema: DatabaseSchema, user_request: str) -> str:
+    def retrieve(
+        self,
+        schema: DatabaseSchema,
+        user_request: str,
+        business_context: dict[str, Any] | None = None,
+    ) -> str:
         """Return formatted schema text relevant to the user's request.
 
-        MVP: returns the full schema.  When databases grow large, this
-        will filter entities by keyword matching or embeddings.
+        Includes high-level business understanding and organizational context alongside
+        the database schema entities.
         """
-        # TODO: implement keyword / embedding-based filtering for large schemas
-        return format_schema_for_llm(schema)
+        return format_schema_for_llm(schema, business_context=business_context)

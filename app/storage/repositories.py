@@ -69,6 +69,18 @@ class ConnectionRepository:
             s.refresh(obj)
             return obj
 
+    def update(self, connection_id: str, *, name: str | None = None) -> ConnectionModel:
+        with self._sf() as s:
+            obj = s.get(ConnectionModel, connection_id)
+            if obj is None:
+                raise ConnectionNotFoundError(f"Connection '{connection_id}' not found")
+            if name is not None:
+                obj.name = name
+            obj.updated_at = datetime.now(UTC)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
     def delete(self, connection_id: str) -> None:
         with self._sf() as s:
             obj = s.get(ConnectionModel, connection_id)
@@ -397,6 +409,27 @@ class ConversationRepository:
             s.commit()
             s.refresh(obj)
             return obj
+
+    def list_by_connection(self, connection_id: str, *, limit: int = 50) -> Sequence[ConversationModel]:
+        """Return recent conversations for a connection, newest first."""
+        with self._sf() as s:
+            return list(
+                s.query(ConversationModel)
+                .filter_by(connection_id=connection_id)
+                .order_by(ConversationModel.updated_at.desc())
+                .limit(limit)
+                .all()
+            )
+
+    def get_messages(self, conversation_id: str) -> Sequence[ConversationMessageModel]:
+        """Return all messages for a conversation in chronological order."""
+        with self._sf() as s:
+            return list(
+                s.query(ConversationMessageModel)
+                .filter_by(conversation_id=conversation_id)
+                .order_by(ConversationMessageModel.created_at.asc())
+                .all()
+            )
 
 
 class ApprovalRepository:

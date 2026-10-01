@@ -45,3 +45,25 @@ response.
 uv run pytest -q
 uv run ruff check app tests
 ```
+
+## Frontend (React + TypeScript + Vite)
+
+The UI provides a natural-language conversational interface, interactive tabular database view with controlled 50-row pagination, real-time Markdown rendering, safety approval confirmation cards, and token usage diagnostics.
+
+### Running the Frontend
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+The frontend will be available at `http://localhost:5173`, with API proxying configured to the FastAPI backend running at `http://localhost:8000`.
+
+To build the production frontend bundle:
+
+```powershell
+cd frontend
+npm run build
+```
+

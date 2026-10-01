@@ -62,9 +62,11 @@ class AgentNodes:
         trace_id = state.get("trace_id")
         observer.log_state(node="get_schema", iteration=state.get("retry_count", 0) + 1, trace_id=trace_id)
         try:
+            business_context = state.get("context", {}).get("business_context")
             schema_text = self._schema_cap.get_schema_context(
                 state["connection_id"],
                 state["user_request"],
+                business_context=business_context,
             )
             return {"schema_context": schema_text}
         except Exception as e:

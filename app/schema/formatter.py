@@ -9,9 +9,43 @@ from __future__ import annotations
 from app.schema.models import DatabaseSchema, EntitySchema, FieldSchema
 
 
-def format_schema_for_llm(schema: DatabaseSchema) -> str:
-    """Render the entire schema as concise structured text for LLM context."""
+def format_schema_for_llm(
+    schema: DatabaseSchema,
+    business_context: dict[str, Any] | None = None,
+) -> str:
+    """Render the schema along with organizational business understanding for LLM context."""
     lines: list[str] = []
+
+    if business_context:
+        lines.append("=== BUSINESS CONTEXT & ORGANIZATIONAL DOMAIN ===")
+        if business_context.get("domain"):
+            lines.append(f"BUSINESS DOMAIN: {business_context['domain']}")
+        if business_context.get("summary"):
+            lines.append(f"ORGANIZATIONAL CONTEXT: {business_context['summary']}")
+
+        entities = business_context.get("entities", [])
+        if entities:
+            lines.append("BUSINESS CONCEPTS & ENTITIES:")
+            for ent in entities:
+                term = ent.get("business_term") or ent.get("name")
+                desc = ent.get("description", "")
+                tbl = ent.get("table_name") or ent.get("name")
+                lines.append(f"  • {tbl} → {term} ({desc})")
+
+        processes = business_context.get("processes", [])
+        if processes:
+            lines.append("CORE BUSINESS PROCESSES:")
+            for p in processes:
+                lines.append(f"  • {p}")
+
+        kpis = business_context.get("kpis", [])
+        if kpis:
+            lines.append("KEY METRICS & PERFORMANCE INDICATORS:")
+            for k in kpis:
+                lines.append(f"  • {k}")
+
+        lines.append("================================================")
+        lines.append("")
 
     if schema.database_name:
         lines.append(f"DATABASE: {schema.database_name}")

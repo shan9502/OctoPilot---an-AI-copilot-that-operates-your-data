@@ -184,8 +184,14 @@ class AutonomousRuntime:
         ))
 
     def build_context(self, connection_id: str, goal: str) -> dict[str, Any]:
+        business_ctx = (
+            self.knowledge.get_business_context(connection_id)
+            if hasattr(self.knowledge, "get_business_context")
+            else {}
+        )
         return {
             "database_profile": self.knowledge.get_database_profile(connection_id),
+            "business_context": business_ctx,
             "schema_context": self.knowledge.get_relevant_schema(connection_id, goal),
             "skills": [item.name for item in self.skills.retrieve(goal)],
             "tools": [item.name for item in self.tools.retrieve(goal)],

@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.connections import create_connection_routes
+from app.api.routes.conversations import create_conversation_routes
 from app.api.routes.interactions import create_interaction_routes
 from app.config import get_settings
 from app.exceptions import AppError
@@ -33,6 +34,7 @@ async def lifespan(app: FastAPI):
     # Attach routes with injected services
     app.include_router(create_connection_routes(_services))
     app.include_router(create_interaction_routes(_services))
+    app.include_router(create_conversation_routes(_services))
 
     yield
 

@@ -20,12 +20,12 @@ class DatabaseCapability:
         execution_repo: ExecutionRepository,
         *,
         query_timeout: int = 30,
-        max_result_rows: int = 1000,
+        max_result_rows: int = 50,
         require_confirmation: bool = True,
     ) -> None:
         self._repo = execution_repo
         self._timeout = query_timeout
-        self._max_rows = max_result_rows
+        self._max_rows = min(max_result_rows, 50)
         self._require_confirmation = require_confirmation
 
     def execute_query(
@@ -40,7 +40,7 @@ class DatabaseCapability:
         """Execute a SQL statement, record the execution, and return results.
 
         Returns a dict with: execution_id, status, columns, rows, rows_affected,
-        duration_ms, error.
+        has_more, pagination, duration_ms, error.
         """
         # Create execution record
         execution = self._repo.create(
@@ -66,6 +66,7 @@ class DatabaseCapability:
                 duration_ms=duration_ms,
             )
 
+            has_more = len(result.rows) >= self._max_rows
             return {
                 "execution_id": execution.id,
                 "status": "success",
@@ -73,6 +74,12 @@ class DatabaseCapability:
                 "rows": result.rows,
                 "row_count": result.row_count,
                 "rows_affected": result.rows_affected,
+                "has_more": has_more,
+                "pagination": {
+                    "limit": self._max_rows,
+                    "count": len(result.rows),
+                    "has_more": has_more,
+                },
                 "duration_ms": round(duration_ms, 2),
             }
 

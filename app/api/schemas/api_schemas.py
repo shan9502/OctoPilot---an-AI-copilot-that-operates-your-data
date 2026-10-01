@@ -29,9 +29,43 @@ class ConnectionResponse(BaseModel):
     id: str
     name: str
     database_type: str
+    host: str | None = None
+    port: int | None = None
+    database: str | None = None
+    user: str | None = None
     status: str
     created_at: datetime
     updated_at: datetime
+
+
+class ConnectionUpdate(BaseModel):
+    """PATCH /connections/{id} request body."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+# ── Conversations ──────────────────────────────────────────────────────────
+
+
+class ConversationSummaryResponse(BaseModel):
+    """A past conversation entry in the history list."""
+
+    id: str
+    connection_id: str
+    summary: str
+    total_tokens: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationMessageResponse(BaseModel):
+    """A single user/assistant turn in a conversation."""
+
+    id: str
+    conversation_id: str
+    role: str  # user | assistant
+    content: str
+    created_at: datetime
 
 
 class ConnectionTestResponse(BaseModel):
@@ -65,6 +99,34 @@ class DatabaseProfileResponse(BaseModel):
     capabilities: list[str]
     features: dict[str, Any]
     schema_fingerprint: str
+
+
+# ── Business Understanding & Context ───────────────────────────────────────
+
+
+class BusinessEntitySemantics(BaseModel):
+    table_name: str
+    business_term: str
+    description: str
+    role: str = "operational"
+    key_metrics: list[str] = Field(default_factory=list)
+
+
+class BusinessContextResponse(BaseModel):
+    connection_id: str
+    domain: str
+    domain_key: str
+    summary: str
+    entities: list[BusinessEntitySemantics] = Field(default_factory=list)
+    processes: list[str] = Field(default_factory=list)
+    kpis: list[str] = Field(default_factory=list)
+    quick_prompts: list[str] = Field(default_factory=list)
+
+
+class QuickPromptsResponse(BaseModel):
+    connection_id: str
+    domain: str
+    prompts: list[str] = Field(default_factory=list)
 
 
 # ── Schema ─────────────────────────────────────────────────────────────────
@@ -187,3 +249,16 @@ class ExecutionResponse(BaseModel):
     duration_ms: float | None
     error: str | None
     created_at: datetime
+
+
+class TableDataResponse(BaseModel):
+    """Paginated table data response for controlled fetching."""
+
+    connection_id: str
+    table: str
+    columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    limit: int = 50
+    offset: int = 0
+    total_count: int | None = None
+    has_more: bool = False

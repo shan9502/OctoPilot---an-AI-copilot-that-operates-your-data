@@ -35,10 +35,15 @@ class SchemaCapability:
         """Load the latest schema for a connection."""
         return self._engine.get_schema(connection_id)
 
-    def get_schema_context(self, connection_id: str, user_request: str) -> str:
+    def get_schema_context(
+        self,
+        connection_id: str,
+        user_request: str,
+        business_context: dict[str, Any] | None = None,
+    ) -> str:
         """Return formatted schema text relevant to a user request."""
         schema = self.get_schema(connection_id)
-        return self._retriever.retrieve(schema, user_request)
+        return self._retriever.retrieve(schema, user_request, business_context=business_context)
 
     def update_entity_description(
         self,

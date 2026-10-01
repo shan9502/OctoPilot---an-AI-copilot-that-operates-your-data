@@ -7,13 +7,11 @@ from unittest.mock import MagicMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.agent.runtime import Complexity, Risk, Route, RuntimeAssessment
 from app.api.routes.interactions import create_interaction_routes
 from app.api.schemas.api_schemas import (
-    InteractionRequest,
     TokenUsageDetail,
 )
-from app.agent.runtime import Complexity, Risk, Route, RuntimeAssessment
-from app.capabilities.schema import SchemaCapability
 from app.conversation import ConversationService
 from app.llm.base import LLMResponse
 from app.llm.tracker import TokenTracker, active_token_tracker, record_response_tokens
@@ -158,7 +156,7 @@ def test_interactions_api_exposes_token_usage_and_accumulates(tmp_path):
         risk_assessment="low",
         is_safe_to_proceed=True,
         validation_errors=[],
-        to_dict=lambda: {},
+        to_dict=dict,
     )
     mock_services.safety_capability.verify_execution.return_value = {
         "verified": True,

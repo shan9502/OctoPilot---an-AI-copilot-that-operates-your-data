@@ -64,7 +64,7 @@ class Settings(BaseSettings):
 
     # ── Query Safety ─────────────────────────────────────────────────────
     query_timeout: int = Field(default=30, description="SQL query timeout in seconds")
-    max_result_rows: int = Field(default=1000, description="Maximum rows returned per query")
+    max_result_rows: int = Field(default=50, description="Maximum rows returned per query (capped at 50)")
     require_confirmation_for_destructive: bool = Field(
         default=True, description="Require confirmation for DELETE/UPDATE without WHERE"
     )

@@ -10,6 +10,7 @@ from typing import Any
 import sqlalchemy
 
 from app.connectors.base import DatabaseConnector
+from app.knowledge.business_semantics import BusinessContext, analyze_business_semantics
 from app.schema.discovery.engine import SchemaDiscoveryEngine
 from app.schema.models import DatabaseSchema
 from app.storage.repositories import DatabaseKnowledgeRepository, SchemaRepository
@@ -45,10 +46,19 @@ class DatabaseSyncService:
             snapshot = self._schema_repo.get_latest(connection_id)
             fingerprint = schema_fingerprint(schema)
             changed = fingerprint != before
-            self._knowledge_repo.upsert_profile(connection_id, self._make_profile(schema, fingerprint))
+
+            # Build business-oriented understanding of the organization
+            business_context = analyze_business_semantics(schema)
+
+            self._knowledge_repo.upsert_profile(
+                connection_id,
+                self._make_profile(schema, fingerprint, business_context=business_context),
+            )
             self._knowledge_repo.replace_authoritative_graph(connection_id, snapshot.version, schema.model_dump())
-            if sync_type == "deep":
-                self._store_safe_inferences(connection_id, schema)
+
+            # Always store business inferences to enable rich semantic context
+            self._store_safe_inferences(connection_id, schema, business_context=business_context)
+
             self._knowledge_repo.finish_sync(
                 run.id, status="complete", fingerprint_after=fingerprint,
                 entities_discovered=len(schema.entities),
@@ -61,14 +71,28 @@ class DatabaseSyncService:
                 "schema_version": snapshot.version,
                 "schema_fingerprint": fingerprint,
                 "entities_discovered": len(schema.entities),
+                "business_domain": business_context.domain,
             }
         except Exception as exc:
             self._knowledge_repo.finish_sync(run.id, status="error", error=str(exc))
             raise
 
     @staticmethod
-    def _make_profile(schema: DatabaseSchema, fingerprint: str) -> dict[str, Any]:
+    def _make_profile(
+        schema: DatabaseSchema,
+        fingerprint: str,
+        business_context: BusinessContext | None = None,
+    ) -> dict[str, Any]:
         metadata = schema.metadata
+        features: dict[str, Any] = {
+            "namespaces": bool(schema.namespaces),
+            "relationships": bool(schema.relationships),
+            "local_agent_store": "sqlite",
+            "runtime": platform.python_version(),
+        }
+        if business_context:
+            features["business_context"] = business_context.to_dict()
+
         return {
             "database_name": schema.database_name,
             "database_type": schema.database_type,
@@ -76,17 +100,48 @@ class DatabaseSyncService:
             "server_version": str(metadata.get("server_version", "")),
             "driver_version": sqlalchemy.__version__,
             "capabilities": ["select", "insert", "update", "delete", "transactions"],
-            "features": {
-                "namespaces": bool(schema.namespaces),
-                "relationships": bool(schema.relationships),
-                "local_agent_store": "sqlite",
-                "runtime": platform.python_version(),
-            },
+            "features": features,
             "schema_fingerprint": fingerprint,
         }
 
-    def _store_safe_inferences(self, connection_id: str, schema: DatabaseSchema) -> None:
-        """Small explainable heuristics; never mutate authoritative schema facts."""
+    def _store_safe_inferences(
+        self,
+        connection_id: str,
+        schema: DatabaseSchema,
+        business_context: BusinessContext | None = None,
+    ) -> None:
+        """Store explainable business and entity heuristics; never mutate authoritative schema facts."""
+        if business_context:
+            self._knowledge_repo.add_inference(
+                connection_id,
+                subject_type="database",
+                subject_name=schema.database_name or "target_db",
+                inference_type="business_domain",
+                value=business_context.domain,
+                confidence=0.85,
+                source="semantic_analysis",
+            )
+            for proc in business_context.processes:
+                self._knowledge_repo.add_inference(
+                    connection_id,
+                    subject_type="process",
+                    subject_name=proc,
+                    inference_type="business_process",
+                    value=proc,
+                    confidence=0.75,
+                    source="semantic_analysis",
+                )
+            for kpi in business_context.kpis:
+                self._knowledge_repo.add_inference(
+                    connection_id,
+                    subject_type="kpi",
+                    subject_name=kpi,
+                    inference_type="business_kpi",
+                    value=kpi,
+                    confidence=0.75,
+                    source="semantic_analysis",
+                )
+
         for entity in schema.entities:
             name = entity.name.lower().rstrip("s").replace("_", " ")
             self._knowledge_repo.add_inference(
@@ -98,3 +153,4 @@ class DatabaseSyncService:
                 confidence=0.45,
                 source="name_heuristic",
             )
+

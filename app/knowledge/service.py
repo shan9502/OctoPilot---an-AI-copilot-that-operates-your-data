@@ -92,11 +92,60 @@ class DatabaseKnowledgeService:
             related.add(rel.to_entity if rel.from_entity == table_name else rel.from_entity)
         return sorted(related)
 
+    def get_business_context(self, connection_id: str) -> dict[str, Any]:
+        """Return business understanding of the organization (domain, concepts, processes, KPIs, prompts)."""
+        profile = self._knowledge_repo.get_profile(connection_id)
+        if profile and profile.features_json:
+            features = json.loads(profile.features_json)
+            if "business_context" in features and features["business_context"]:
+                return features["business_context"]
+
+        # If not cached on profile, compute from latest schema snapshot
+        try:
+            snapshot = self._schema_repo.get_latest(connection_id)
+            schema = DatabaseSchema.model_validate(json.loads(snapshot.schema_json))
+            from app.knowledge.business_semantics import analyze_business_semantics
+            ctx = analyze_business_semantics(schema)
+            # Cache it back on profile if profile exists
+            if profile:
+                features = json.loads(profile.features_json) if profile.features_json else {}
+                features["business_context"] = ctx.to_dict()
+                profile.features_json = json.dumps(features)
+                self._knowledge_repo.upsert_profile(connection_id, {
+                    "database_name": profile.database_name,
+                    "database_type": profile.database_type,
+                    "features": features,
+                    "capabilities": json.loads(profile.capabilities_json) if profile.capabilities_json else [],
+                    "schema_fingerprint": profile.schema_fingerprint,
+                })
+            return ctx.to_dict()
+        except Exception:
+            from app.knowledge.business_semantics import BusinessContext
+            return BusinessContext(
+                domain="General Business Operations",
+                domain_key="operations",
+                summary="Business operations management database.",
+                quick_prompts=[
+                    "Give me an overview of the business.",
+                    "What are our key performance indicators?",
+                    "Which areas of the business are performing best?",
+                    "What changed recently in the business?",
+                    "Which areas of the business need attention?",
+                    "Are there any unusual trends I should know about?",
+                ],
+            ).to_dict()
+
+    def get_quick_prompts(self, connection_id: str) -> list[str]:
+        """Return dynamic, context-aware business quick prompts for the connected company."""
+        ctx = self.get_business_context(connection_id)
+        return ctx.get("quick_prompts", [])
+
     def get_relevant_schema(self, connection_id: str, goal: str) -> str:
-        """Return stored schema context; never trigger target DB discovery."""
+        """Return stored schema context formatted with business semantics."""
         snapshot = self._schema_repo.get_latest(connection_id)
         schema = DatabaseSchema.model_validate(json.loads(snapshot.schema_json))
-        return self._retriever.retrieve(schema, goal)
+        business_context = self.get_business_context(connection_id)
+        return self._retriever.retrieve(schema, goal, business_context=business_context)
 
     def get_database_capabilities(self, connection_id: str) -> list[str]:
         profile = self.get_database_profile(connection_id)
