@@ -883,6 +883,19 @@ Configure connection → secure credential store → fast/deep sync
 * [x] Store/retrieve/delete passwords through the OS credential store and inject them only for an in-memory connection attempt.
 * [ ] Add connection-level credential rotation and a production secret-store adapter for non-desktop deployment.
 
+### M17 — Conversational continuity and human language
+
+* [x] Add connection-scoped conversations and persisted user/assistant messages.
+* [x] Return a `conversation_id` on every interaction and accept it on the next turn.
+* [x] Generate and persist a compact LLM-maintained conversation summary after every completed turn; use a deterministic fallback if the model is unavailable.
+* [x] Feed the stored conversation summary into intent and SQL planning prompts.
+* [x] Keep user-facing replies non-technical; expose SQL, execution outcomes, approval state, and errors only through `technical_details`.
+* [x] Treat internal IDs, codes, keys, and sequence values as agent-owned implementation details rather than user clarifications.
+* [x] Persist an exact proposed write as a pending approval and allow a later `yes`/`cancel` in the same conversation to resolve it.
+* [x] Revalidate the exact approved action immediately before execution.
+* [ ] Add expiry, display-safe action summaries, and idempotency keys to pending approvals.
+* [ ] Add a generic identifier-resolution tool that introspects existing ID patterns and reserves collision-free values under concurrent writes.
+
 ## API additions
 
 ```text
@@ -890,6 +903,13 @@ POST /connections/{id}/discover       # initial fast onboarding sync
 POST /connections/{id}/sync?deep=true # explicit fast/deep refresh
 GET  /connections/{id}/profile        # non-secret agent database profile
 POST /interactions                    # retrieves knowledge; never rediscovers
+```
+
+Interaction responses use this shape:
+
+```text
+connection_id + conversation_id + user_message + response
+technical_details (SQL, execution, approval, and error diagnostics)
 ```
 
 ## Current retrieval strategy

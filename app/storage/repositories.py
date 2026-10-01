@@ -7,14 +7,17 @@ touches SQLAlchemy sessions directly.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
-from typing import Sequence
+from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.exceptions import ConnectionNotFoundError, ExecutionNotFoundError, SchemaNotFoundError
 from app.storage.models import (
+    ApprovalModel,
     ConnectionModel,
+    ConversationMessageModel,
+    ConversationModel,
     DatabaseEntityModel,
     DatabaseInferenceModel,
     DatabaseProfileModel,
@@ -61,7 +64,7 @@ class ConnectionRepository:
             if obj is None:
                 raise ConnectionNotFoundError(f"Connection '{connection_id}' not found")
             obj.status = status
-            obj.updated_at = datetime.now(timezone.utc)
+            obj.updated_at = datetime.now(UTC)
             s.commit()
             s.refresh(obj)
             return obj
@@ -134,7 +137,7 @@ class SchemaRepository:
             if obj is None:
                 raise SchemaNotFoundError(f"Schema '{schema_id}' not found")
             obj.schema_json = json.dumps(schema_json)
-            obj.updated_at = datetime.now(timezone.utc)
+            obj.updated_at = datetime.now(UTC)
             s.commit()
             s.refresh(obj)
             return obj
@@ -234,7 +237,7 @@ class DatabaseKnowledgeRepository:
                     setattr(obj, key, profile[key] or "")
             obj.capabilities_json = json.dumps(profile.get("capabilities", []))
             obj.features_json = json.dumps(profile.get("features", {}))
-            obj.updated_at = datetime.now(timezone.utc)
+            obj.updated_at = datetime.now(UTC)
             s.commit()
             s.refresh(obj)
             return obj
@@ -263,7 +266,7 @@ class DatabaseKnowledgeRepository:
             obj.fingerprint_after = fingerprint_after
             obj.entities_discovered = entities_discovered
             obj.error = error
-            obj.completed_at = datetime.now(timezone.utc)
+            obj.completed_at = datetime.now(UTC)
             s.commit()
             s.refresh(obj)
             return obj
@@ -328,6 +331,123 @@ class DatabaseKnowledgeRepository:
                 inference_type=inference_type, value=value, confidence=confidence, source=source,
             )
             s.add(obj)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
+
+class ConversationRepository:
+    """Persistence operations for connection-scoped chat continuity."""
+
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        self._sf = session_factory
+
+    def create(self, connection_id: str) -> ConversationModel:
+        with self._sf() as s:
+            obj = ConversationModel(connection_id=connection_id)
+            s.add(obj)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
+    def get(self, conversation_id: str, *, connection_id: str | None = None) -> ConversationModel:
+        with self._sf() as s:
+            obj = s.get(ConversationModel, conversation_id)
+            if obj is None or (connection_id is not None and obj.connection_id != connection_id):
+                raise ValueError("Conversation was not found for this connection")
+            return obj
+
+    def add_message(self, conversation_id: str, role: str, content: str) -> ConversationMessageModel:
+        if role not in {"user", "assistant"}:
+            raise ValueError("Conversation message role must be user or assistant")
+        with self._sf() as s:
+            obj = ConversationMessageModel(conversation_id=conversation_id, role=role, content=content)
+            s.add(obj)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
+    def update_summary(self, conversation_id: str, summary: str) -> ConversationModel:
+        with self._sf() as s:
+            obj = s.get(ConversationModel, conversation_id)
+            if obj is None:
+                raise ValueError("Conversation was not found")
+            obj.summary = summary
+            obj.updated_at = datetime.now(UTC)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
+    def add_token_usage(
+        self,
+        conversation_id: str,
+        *,
+        input_tokens: int,
+        output_tokens: int,
+        total_tokens: int,
+    ) -> ConversationModel:
+        with self._sf() as s:
+            obj = s.get(ConversationModel, conversation_id)
+            if obj is None:
+                raise ValueError("Conversation was not found")
+            obj.total_input_tokens = (obj.total_input_tokens or 0) + input_tokens
+            obj.total_output_tokens = (obj.total_output_tokens or 0) + output_tokens
+            obj.total_tokens = (obj.total_tokens or 0) + total_tokens
+            obj.updated_at = datetime.now(UTC)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
+
+class ApprovalRepository:
+    """Stores only exact, validated proposed mutations for later confirmation."""
+
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        self._sf = session_factory
+
+    def create(
+        self, *, connection_id: str, conversation_id: str, proposed_sql: str,
+        user_facing_description: str,
+    ) -> ApprovalModel:
+        with self._sf() as s:
+            obj = ApprovalModel(
+                connection_id=connection_id,
+                conversation_id=conversation_id,
+                proposed_sql=proposed_sql,
+                user_facing_description=user_facing_description,
+            )
+            s.add(obj)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
+    def get_pending(self, conversation_id: str) -> ApprovalModel | None:
+        with self._sf() as s:
+            return (
+                s.query(ApprovalModel)
+                .filter_by(conversation_id=conversation_id, status="pending")
+                .order_by(ApprovalModel.created_at.desc())
+                .first()
+            )
+
+    def get_latest_pending_for_connection(self, connection_id: str) -> ApprovalModel | None:
+        with self._sf() as s:
+            return (
+                s.query(ApprovalModel)
+                .filter_by(connection_id=connection_id, status="pending")
+                .order_by(ApprovalModel.created_at.desc())
+                .first()
+            )
+
+    def resolve(self, approval_id: str, status: str) -> ApprovalModel:
+        if status not in {"approved", "cancelled", "expired", "failed"}:
+            raise ValueError("Invalid approval status")
+        with self._sf() as s:
+            obj = s.get(ApprovalModel, approval_id)
+            if obj is None:
+                raise ValueError("Approval was not found")
+            obj.status = status
+            obj.resolved_at = datetime.now(UTC)
             s.commit()
             s.refresh(obj)
             return obj

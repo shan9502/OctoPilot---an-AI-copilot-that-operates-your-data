@@ -17,7 +17,7 @@ uv sync --extra dev
 uv run start
 ```
 
-Configure `GROQ_API_KEY` in `.env`, then use the API in this order:
+Configure `GEMINI_API_KEY` (or `GROQ_API_KEY`) in `.env`, then use the API in this order:
 
 1. `POST /connections` registers non-secret connection metadata and stores the
    supplied password in the OS credential manager.
@@ -25,16 +25,19 @@ Configure `GROQ_API_KEY` in `.env`, then use the API in this order:
 3. `POST /connections/{id}/discover` performs the initial fast sync and
    publishes local database intelligence.
 4. `POST /interactions` retrieves the stored schema/profile; it does not
-   rediscover the database on each request.
+   rediscover the database on each request. Its response includes a
+   `conversation_id`; send it back on the next request to retain continuity.
 5. `POST /connections/{id}/sync?deep=true` performs an explicit deeper refresh.
 
 `GET /connections/{id}/profile` exposes the agent's non-secret world model.
 
 ## Safety status
 
-Read queries proceed through SQLGlot validation. Policy-routed writes stop for
-approval rather than executing automatically. The future approval-token API is
-tracked in [implementation_plan.md](implementation_plan.md).
+Read queries proceed through SQLGlot validation. Policy-routed writes create a
+pending approval. Replying `yes` with the same `conversation_id` revalidates and
+executes that exact change; replying `cancel` leaves data untouched. SQL and
+diagnostic information is placed in `technical_details`, not the human-facing
+response.
 
 ## Verification
 

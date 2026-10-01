@@ -7,12 +7,11 @@ business data itself.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     Column,
     DateTime,
-    Enum,
     Float,
     ForeignKey,
     Integer,
@@ -22,7 +21,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Session, relationship, sessionmaker
 
-
 # ── Base ───────────────────────────────────────────────────────────────────
 
 
@@ -31,7 +29,7 @@ class Base(DeclarativeBase):
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _new_id() -> str:
@@ -181,6 +179,51 @@ class DatabaseInferenceModel(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
 
+# ── Conversation and approval state ───────────────────────────────────────
+
+
+class ConversationModel(Base):
+    """Persistent, connection-scoped conversational context for the agent."""
+
+    __tablename__ = "conversations"
+
+    id = Column(String(32), primary_key=True, default=_new_id)
+    connection_id = Column(String(32), ForeignKey("connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    summary = Column(Text, nullable=False, default="")
+    total_input_tokens = Column(Integer, nullable=False, default=0)
+    total_output_tokens = Column(Integer, nullable=False, default=0)
+    total_tokens = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
+class ConversationMessageModel(Base):
+    """An auditable user/assistant turn; technical traces are stored elsewhere."""
+
+    __tablename__ = "conversation_messages"
+
+    id = Column(String(32), primary_key=True, default=_new_id)
+    conversation_id = Column(String(32), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(String(20), nullable=False)  # user | assistant
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class ApprovalModel(Base):
+    """An exact proposed write awaiting a later explicit user confirmation."""
+
+    __tablename__ = "approvals"
+
+    id = Column(String(32), primary_key=True, default=_new_id)
+    connection_id = Column(String(32), ForeignKey("connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    conversation_id = Column(String(32), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True)
+    proposed_sql = Column(Text, nullable=False)
+    user_facing_description = Column(Text, nullable=False)
+    status = Column(String(20), nullable=False, default="pending")  # pending | approved | cancelled | expired | failed
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+
+
 # ── Engine & Session ───────────────────────────────────────────────────────
 
 
@@ -196,4 +239,21 @@ def init_db(db_path: str) -> sessionmaker[Session]:
         connect_args={"check_same_thread": False},
     )
     Base.metadata.create_all(engine)
+
+    # Ensure existing sqlite databases have the newly added token usage columns
+    with engine.connect() as conn:
+        try:
+            result = conn.exec_driver_sql("PRAGMA table_info(conversations)")
+            existing_cols = {row[1] for row in result.fetchall()}
+            if "total_input_tokens" not in existing_cols:
+                conn.exec_driver_sql("ALTER TABLE conversations ADD COLUMN total_input_tokens INTEGER NOT NULL DEFAULT 0")
+            if "total_output_tokens" not in existing_cols:
+                conn.exec_driver_sql("ALTER TABLE conversations ADD COLUMN total_output_tokens INTEGER NOT NULL DEFAULT 0")
+            if "total_tokens" not in existing_cols:
+                conn.exec_driver_sql("ALTER TABLE conversations ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0")
+            conn.commit()
+        except Exception:
+            pass
+
     return sessionmaker(bind=engine, expire_on_commit=False)
+

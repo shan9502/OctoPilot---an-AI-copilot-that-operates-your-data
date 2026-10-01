@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.connectors.base import DatabaseConnector, QueryResult
-from app.exceptions import ConnectionError, SQLExecutionError, QueryTimeoutError
+from app.exceptions import ConnectionError, QueryTimeoutError, SQLExecutionError
 from app.logging import get_logger
 from app.schema.models import (
     DatabaseSchema,

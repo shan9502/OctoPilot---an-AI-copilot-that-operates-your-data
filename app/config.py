@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from functools import lru_cache
+from pathlib import Path
+from typing import Any
 
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
-from pydantic import Field
 
 
 class Settings(BaseSettings):
@@ -16,10 +17,42 @@ class Settings(BaseSettings):
 
     # ── LLM ──────────────────────────────────────────────────────────────
     groq_api_key: str = Field(default="", description="Groq API key")
-    llm_model: str = Field(default="openai/gpt-oss-120b", description="Primary LLM model identifier")
+    gemini_api_key: str = Field(default="", description="Google Gemini API key")
+    llm_provider: str = Field(
+        default="auto",
+        description="LLM provider: 'auto', 'gemini', or 'groq'. If 'auto', inferred from model name or configured keys.",
+    )
+    llm_model: str = Field(default="gemini-3.8-flash", description="Primary LLM model identifier")
     llm_temperature: float = Field(default=0.0, description="LLM temperature")
     llm_max_tokens: int = Field(default=4096, description="Max tokens per LLM response")
     llm_timeout: int = Field(default=30, description="LLM request timeout in seconds")
+
+    @field_validator("llm_model", "llm_provider", mode="before")
+    @classmethod
+    def _strip_strings(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            return v.strip()
+        return v
+
+    @property
+    def resolved_llm_provider(self) -> str:
+        """Resolve LLM provider ('gemini' or 'groq') from settings."""
+        provider = self.llm_provider.lower().strip()
+        if provider in ("gemini", "google"):
+            return "gemini"
+        if provider == "groq":
+            return "groq"
+
+        model_clean = self.llm_model.lower().strip()
+        if model_clean.startswith("gemini") or "gemini" in model_clean:
+            return "gemini"
+        if self.gemini_api_key and not self.groq_api_key:
+            return "gemini"
+        if self.groq_api_key and not self.gemini_api_key:
+            return "groq"
+        if self.gemini_api_key:
+            return "gemini"
+        return "groq"
 
     # ── Platform Metadata DB (SQLite) ────────────────────────────────────
     sqlite_db_path: str = Field(default="data/platform.db", description="Path to SQLite metadata DB")

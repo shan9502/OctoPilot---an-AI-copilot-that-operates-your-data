@@ -5,8 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from app.connectors.base import DatabaseConnector, QueryResult
-from app.exceptions import DangerousQueryError
+from app.connectors.base import DatabaseConnector
 from app.logging import get_logger
 from app.storage.repositories import ExecutionRepository
 

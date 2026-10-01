@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Type
+from typing import Any
 
 from pydantic import BaseModel
 
+from app.agent.observer import observer
 from app.exceptions import LLMError, LLMTimeoutError
 from app.llm.base import LLMProvider, LLMResponse
 from app.logging import get_logger
@@ -59,7 +60,7 @@ class GroqProvider(LLMProvider):
     def generate_structured(
         self,
         messages: list[dict[str, str]],
-        response_model: Type[BaseModel],
+        response_model: type[BaseModel],
         *,
         temperature: float | None = None,
         max_tokens: int | None = None,
@@ -125,7 +126,16 @@ class GroqProvider(LLMProvider):
         try:
             completion = self._client.chat.completions.create(**kwargs)
         except Exception as exc:
+            elapsed_err_ms = (time.perf_counter() - start) * 1000
             err = str(exc)
+            observer.log_model_call(
+                provider="groq",
+                model=self._model,
+                call_type="structured" if json_mode else "generate",
+                latency_ms=elapsed_err_ms,
+                status="error",
+                error=err,
+            )
             if "timeout" in err.lower():
                 raise LLMTimeoutError(f"Groq request timed out: {err}") from exc
             raise LLMError(f"Groq API error: {err}") from exc
@@ -144,10 +154,14 @@ class GroqProvider(LLMProvider):
                 "total_tokens": usage.total_tokens if usage else 0,
             },
         )
-        logger.info(
-            "LLM call: model=%s tokens=%d elapsed=%.0fms",
-            self._model,
-            response.usage.get("total_tokens", 0),
-            elapsed_ms,
+        observer.log_model_call(
+            provider="groq",
+            model=self._model,
+            call_type="structured" if json_mode else "generate",
+            latency_ms=elapsed_ms,
+            status="ok",
+            total_tokens=response.usage.get("total_tokens", 0),
         )
+        from app.llm.tracker import record_response_tokens
+        record_response_tokens(response, default_model=self._model)
         return response

@@ -5,8 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
-
+from pydantic import BaseModel, Field, model_validator
 
 # ── Connections ────────────────────────────────────────────────────────────
 
@@ -103,19 +102,73 @@ class InteractionRequest(BaseModel):
     """POST /interactions request body."""
 
     connection_id: str
-    message: str = Field(..., min_length=1)
+    message: str | None = None
+    user_message: str | None = None
+    conversation_id: str | None = Field(
+        default=None,
+        description="Continue an existing connection-scoped conversation, if supplied.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def resolve_message(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            msg = data.get("message") or data.get("user_message")
+            if not msg:
+                raise ValueError("Either 'message' or 'user_message' is required")
+            data["message"] = str(msg).strip()
+        return data
+
+
+class TokenUsageDetail(BaseModel):
+    """Token usage metrics."""
+
+    input_tokens: int = Field(default=0, description="Input/prompt tokens")
+    output_tokens: int = Field(default=0, description="Output/completion tokens")
+    total_tokens: int = Field(default=0, description="Total/combined tokens")
+
+
+class ModelCallUsage(BaseModel):
+    """Token usage metrics for an individual model call."""
+
+    model: str = ""
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+
+
+class InteractionTokenUsage(BaseModel):
+    """Consistent token usage envelope containing current interaction and conversation totals."""
+
+    current_interaction: TokenUsageDetail = Field(default_factory=TokenUsageDetail)
+    conversation_total: TokenUsageDetail = Field(default_factory=TokenUsageDetail)
+    model_calls: list[ModelCallUsage] = Field(default_factory=list)
+
+
+class InteractionTechnicalDetails(BaseModel):
+    """Implementation details for clients that need diagnostics or audit data."""
+
+    execution_id: str | None = None
+    sql: str | None = None
+    intent: str | None = None
+    execution_result: dict[str, Any] | None = None
+    approval_id: str | None = None
+    approval_status: str | None = None
+    safety_report: dict[str, Any] | None = None
+    verification_report: dict[str, Any] | None = None
+    token_usage: InteractionTokenUsage | None = None
+    error: str | None = None
 
 
 class InteractionResponse(BaseModel):
     """POST /interactions response."""
 
     connection_id: str
+    conversation_id: str
     user_message: str
     response: str
-    execution_id: str | None = None
-    sql: str | None = None
-    intent: str | None = None
-    execution_result: dict[str, Any] | None = None
+    token_usage: InteractionTokenUsage = Field(default_factory=InteractionTokenUsage)
+    technical_details: InteractionTechnicalDetails = Field(default_factory=InteractionTechnicalDetails)
 
 
 # ── Executions ─────────────────────────────────────────────────────────────

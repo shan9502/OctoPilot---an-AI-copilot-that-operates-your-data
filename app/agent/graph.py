@@ -12,6 +12,7 @@ from __future__ import annotations
 from langgraph.graph import END, StateGraph
 
 from app.agent.nodes import AgentNodes
+from app.agent.observer import observer
 from app.agent.state import AgentState
 from app.logging import get_logger
 
@@ -28,6 +29,8 @@ def build_agent_graph(nodes: AgentNodes) -> StateGraph:
     graph.add_node("understand_intent", nodes.understand_intent)
     graph.add_node("generate_sql", nodes.generate_sql)
     graph.add_node("validate_sql", nodes.validate_sql)
+    graph.add_node("read_and_validate", nodes.read_and_validate)
+    graph.add_node("handle_validation_findings", nodes.handle_validation_findings)
     graph.add_node("execute_sql", nodes.execute_sql)
     graph.add_node("respond", nodes.generate_response)
     graph.add_node("handle_error", nodes.handle_error)
@@ -63,13 +66,29 @@ def build_agent_graph(nodes: AgentNodes) -> StateGraph:
     graph.add_conditional_edges(
         "validate_sql",
         _route_after_validation,
-        {"execute": "execute_sql", "approval": "handle_approval", "error": "handle_error"},
+        {
+            "read_and_validate": "read_and_validate",
+            "execute": "execute_sql",
+            "approval": "handle_approval",
+            "error": "handle_error",
+        },
+    )
+
+    graph.add_conditional_edges(
+        "read_and_validate",
+        _route_after_read_and_validate,
+        {
+            "findings": "handle_validation_findings",
+            "approval": "handle_approval",
+            "execute": "execute_sql",
+        },
     )
 
     graph.add_edge("execute_sql", "respond")
     graph.add_edge("respond", END)
     graph.add_edge("handle_error", END)
     graph.add_edge("handle_clarification", END)
+    graph.add_edge("handle_validation_findings", END)
     graph.add_edge("handle_approval", END)
 
     return graph
@@ -85,33 +104,70 @@ def compile_agent_graph(nodes: AgentNodes):
 
 
 def _route_after_schema(state: AgentState) -> str:
+    trace_id = state.get("trace_id")
     if state.get("error"):
+        observer.log_transition(from_node="get_schema", to_node="handle_error", reason="schema_error", trace_id=trace_id)
         return "error"
+    observer.log_transition(from_node="get_schema", to_node="understand_intent", trace_id=trace_id)
     return "continue"
 
 
 def _route_after_intent(state: AgentState) -> str:
+    trace_id = state.get("trace_id")
     if state.get("error"):
+        observer.log_transition(from_node="understand_intent", to_node="handle_error", reason="intent_error", trace_id=trace_id)
         return "error"
     if state.get("intent") == "clarification":
+        observer.log_transition(from_node="understand_intent", to_node="handle_clarification", reason="ambiguity_detected", trace_id=trace_id)
         return "clarification"
+    observer.log_transition(from_node="understand_intent", to_node="generate_sql", reason=state.get("intent"), trace_id=trace_id)
     return "generate"
 
 
 def _route_after_generation(state: AgentState) -> str:
+    trace_id = state.get("trace_id")
     if state.get("error") or not state.get("generated_sql"):
+        observer.log_transition(from_node="generate_sql", to_node="handle_error", reason="generation_error", trace_id=trace_id)
         return "error"
+    observer.log_transition(from_node="generate_sql", to_node="validate_sql", trace_id=trace_id)
     return "validate"
 
 
 def _route_after_validation(state: AgentState) -> str:
+    trace_id = state.get("trace_id")
     if not state.get("validation_valid", False):
         errors = state.get("validation_errors", [])
         logger.warning("SQL validation failed: %s", errors)
+        observer.log_transition(from_node="validate_sql", to_node="handle_error", reason="validation_failed", trace_id=trace_id)
         return "error"
-    # `route` is produced before the model is called.  It is a deterministic
-    # policy decision, so the model cannot lower the safety bar by changing
-    # its intent label.  SQLGlot may add additional confirmation requirements.
+
+    intent = (state.get("intent") or "").lower()
+    sql = (state.get("generated_sql") or "").strip().upper()
+    is_modifying = intent in {"update", "delete"} or sql.startswith(("UPDATE", "DELETE"))
+    if is_modifying:
+        observer.log_transition(from_node="validate_sql", to_node="read_and_validate", reason="modifying_operation", trace_id=trace_id)
+        return "read_and_validate"
+
     if state.get("route") == "approval" or state.get("requires_confirmation"):
+        observer.log_transition(from_node="validate_sql", to_node="handle_approval", reason="policy_approval_required", trace_id=trace_id)
         return "approval"
+
+    observer.log_transition(from_node="validate_sql", to_node="execute_sql", reason="safe_query", trace_id=trace_id)
+    return "execute"
+
+
+def _route_after_read_and_validate(state: AgentState) -> str:
+    trace_id = state.get("trace_id")
+    if state.get("has_validation_blockers"):
+        observer.log_transition(from_node="read_and_validate", to_node="handle_validation_findings", reason="blocker_detected", trace_id=trace_id)
+        return "findings"
+    if (
+        state.get("route") == "approval"
+        or state.get("requires_confirmation")
+        or state.get("intent") in {"update", "delete"}
+    ):
+        observer.log_transition(from_node="read_and_validate", to_node="handle_approval", reason="single_confirmation_gate", trace_id=trace_id)
+        return "approval"
+
+    observer.log_transition(from_node="read_and_validate", to_node="execute_sql", trace_id=trace_id)
     return "execute"

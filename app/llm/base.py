@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Type
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -41,7 +41,7 @@ class LLMProvider(ABC):
     def generate_structured(
         self,
         messages: list[dict[str, str]],
-        response_model: Type[BaseModel],
+        response_model: type[BaseModel],
         *,
         temperature: float | None = None,
         max_tokens: int | None = None,

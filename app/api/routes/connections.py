@@ -96,7 +96,7 @@ def create_connection_routes(services: Services) -> APIRouter:
     def test_connection(connection_id: str):
         """Test connectivity to the target database."""
         try:
-            conn_model = services.connection_repo.get(connection_id)
+            services.connection_repo.get(connection_id)
         except ConnectionNotFoundError:
             raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -128,7 +128,7 @@ def create_connection_routes(services: Services) -> APIRouter:
         if not connector:
             # Try to connect first
             try:
-                conn_model = services.connection_repo.get(connection_id)
+                services.connection_repo.get(connection_id)
             except ConnectionNotFoundError:
                 raise HTTPException(status_code=404, detail="Connection not found")
 
@@ -137,7 +137,7 @@ def create_connection_routes(services: Services) -> APIRouter:
             connector.connect(metadata)
             services.register_connector(connection_id, connector)
 
-        sync_result = services.sync.sync(connector, connection_id, sync_type="fast")
+        services.sync.sync(connector, connection_id, sync_type="fast")
         schema = services.schema_capability.get_schema(connection_id)
         schema_model = services.schema_repo.get_latest(connection_id)
 

@@ -6,8 +6,8 @@ entity names / keyword matching / embeddings.
 
 from __future__ import annotations
 
-from app.schema.models import DatabaseSchema
 from app.schema.formatter import format_schema_for_llm
+from app.schema.models import DatabaseSchema
 
 
 class SchemaRetriever:

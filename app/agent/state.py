@@ -13,9 +13,11 @@ class AgentState(TypedDict, total=False):
     """
 
     # ── Inputs ──
+    trace_id: str
     connection_id: str
     user_request: str
     goal: str
+    conversation_summary: str
     constraints: dict[str, Any]
 
     # ── Intent ──
@@ -45,12 +47,14 @@ class AgentState(TypedDict, total=False):
     sql_explanation: str
     tables_used: list[str]
 
-    # ── Validation ──
+    # ── Validation & Pre-Write Safety ──
     validation_valid: bool
     validation_errors: list[str]
     validation_warnings: list[str]
     requires_confirmation: bool
     confirmation_reason: str
+    safety_report: dict[str, Any]
+    has_validation_blockers: bool
 
     # ── Execution ──
     execution_result: dict[str, Any]

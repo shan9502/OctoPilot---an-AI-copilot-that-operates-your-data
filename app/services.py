@@ -9,27 +9,37 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.agent.runtime import (
+    AutonomousRuntime,
+    ModelRegistry,
+    default_skill_registry,
+    default_tool_registry,
+)
 from app.capabilities.database import DatabaseCapability
+from app.capabilities.safety import ReadAndValidateCapability
 from app.capabilities.schema import SchemaCapability
 from app.config import Settings
 from app.connectors.base import DatabaseConnector
-from app.connectors.sql.postgresql import PostgreSQLConnector
+from app.conversation import ConversationService
+from app.exceptions import LLMError
 from app.execution.validator import SQLValidator
+from app.knowledge.service import DatabaseKnowledgeService
+from app.knowledge.sync import DatabaseSyncService
 from app.llm.base import LLMProvider
+from app.llm.gemini import GeminiProvider
 from app.llm.groq import GroqProvider
 from app.logging import get_logger
 from app.schema.discovery.engine import SchemaDiscoveryEngine
 from app.schema.retrieval import SchemaRetriever
-from app.knowledge.service import DatabaseKnowledgeService
-from app.knowledge.sync import DatabaseSyncService
-from app.agent.runtime import AutonomousRuntime, ModelRegistry, default_skill_registry, default_tool_registry
 from app.secrets import CredentialStore
 from app.storage.models import init_db
 from app.storage.repositories import (
+    ApprovalRepository,
     ConnectionRepository,
+    ConversationRepository,
+    DatabaseKnowledgeRepository,
     ExecutionRepository,
     SchemaRepository,
-    DatabaseKnowledgeRepository,
 )
 
 logger = get_logger(__name__)
@@ -51,6 +61,9 @@ class Services:
     sync: DatabaseSyncService
     runtime: AutonomousRuntime
     credentials: CredentialStore
+    conversations: ConversationService
+    approvals: ApprovalRepository
+    safety_capability: ReadAndValidateCapability
     # Active connectors keyed by connection_id
     _connectors: dict[str, DatabaseConnector]
 
@@ -86,15 +99,31 @@ def create_services(settings: Settings) -> Services:
     schema_repo = SchemaRepository(session_factory)
     execution_repo = ExecutionRepository(session_factory)
     knowledge_repo = DatabaseKnowledgeRepository(session_factory)
+    conversation_repo = ConversationRepository(session_factory)
+    approval_repo = ApprovalRepository(session_factory)
 
     # 2. LLM
-    llm = GroqProvider(
-        api_key=settings.groq_api_key,
-        model=settings.llm_model,
-        default_temperature=settings.llm_temperature,
-        default_max_tokens=settings.llm_max_tokens,
-        timeout=settings.llm_timeout,
-    )
+    provider = settings.resolved_llm_provider
+    if provider == "gemini":
+        if not settings.gemini_api_key:
+            raise LLMError("GEMINI_API_KEY is not set. Configure it in .env to use Gemini models.")
+        llm = GeminiProvider(
+            api_key=settings.gemini_api_key,
+            model=settings.llm_model.strip(),
+            default_temperature=settings.llm_temperature,
+            default_max_tokens=settings.llm_max_tokens,
+            timeout=settings.llm_timeout,
+        )
+    else:
+        if not settings.groq_api_key:
+            raise LLMError("GROQ_API_KEY is not set. Configure it in .env to use Groq models.")
+        llm = GroqProvider(
+            api_key=settings.groq_api_key,
+            model=settings.llm_model.strip(),
+            default_temperature=settings.llm_temperature,
+            default_max_tokens=settings.llm_max_tokens,
+            timeout=settings.llm_timeout,
+        )
 
     # 3. Schema subsystem
     discovery_engine = SchemaDiscoveryEngine(schema_repo)
@@ -111,14 +140,16 @@ def create_services(settings: Settings) -> Services:
         require_confirmation=settings.require_confirmation_for_destructive,
     )
 
-    # 5. Validator
+    # 5. Validator & Safety
     validator = SQLValidator(dialect="postgres")
+    safety_capability = ReadAndValidateCapability(dialect="postgres")
     runtime = AutonomousRuntime(
         knowledge=knowledge,
-        models=ModelRegistry(settings.llm_model),
+        models=ModelRegistry(settings.llm_model.strip()),
         skills=default_skill_registry(),
         tools=default_tool_registry(),
     )
+    conversations = ConversationService(conversation_repo, llm)
 
     logger.info("All services initialised")
 
@@ -135,5 +166,8 @@ def create_services(settings: Settings) -> Services:
         sync=sync,
         runtime=runtime,
         credentials=CredentialStore(),
+        conversations=conversations,
+        approvals=approval_repo,
+        safety_capability=safety_capability,
         _connectors={},
     )

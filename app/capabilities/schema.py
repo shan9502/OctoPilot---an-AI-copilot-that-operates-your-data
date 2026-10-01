@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from typing import Any
 
 from app.connectors.base import DatabaseConnector
 from app.schema.discovery.engine import SchemaDiscoveryEngine

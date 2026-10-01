@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.agent.graph import _route_after_validation
+from app.agent.nodes import AgentNodes
 from app.agent.runtime import (
     AutonomousRuntime,
     Complexity,
@@ -55,3 +56,13 @@ def test_context_selects_local_capabilities_without_discovery():
 def test_policy_route_prevents_execution_after_valid_sql():
     assert _route_after_validation({"validation_valid": True, "route": "approval"}) == "approval"
     assert _route_after_validation({"validation_valid": True, "requires_confirmation": True}) == "approval"
+
+
+def test_internal_identifier_is_not_a_user_ambiguity():
+    assert AgentNodes._is_internal_ambiguity("A four-character ID is required")
+    assert AgentNodes._is_internal_ambiguity("dept_no is required")
+    assert AgentNodes._is_internal_ambiguity("A unique identifier or code is needed")
+    assert AgentNodes._is_internal_ambiguity("Please provide a 4-character ID (for example, `d009`)")
+    assert AgentNodes._is_internal_ambiguity("Primary key cannot be null")
+    assert not AgentNodes._is_internal_ambiguity("Which department should be removed?")
+    assert not AgentNodes._is_internal_ambiguity("Should we delete all matching records or only the first?")

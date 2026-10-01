@@ -12,13 +12,16 @@ Comprehensive architectural guide and API/function reference for the **CRUD Auto
    - [Agent Nodes (`app/agent/nodes.py`)](#appagentnodespy)
    - [Agent State (`app/agent/state.py`)](#appagentstatepy)
    - [Autonomous Runtime & Registry (`app/agent/runtime.py`)](#appagentruntimepy)
+   - [Agent Observer & Flow Logger (`app/agent/observer.py`)](#appagentobserverpy)
    - [Prompts (`app/agent/prompts.py`)](#appagentpromptspy)
 3. [Tools & Capabilities Subsystem](#2-tools--capabilities-subsystem)
    - [Registered Tools (`app/agent/runtime.py`)](#registered-agent-tools)
+   - [Read-and-Validate Safety Capability (`app/capabilities/safety.py`)](#appcapabilitiessafetypy)
    - [Database Capability (`app/capabilities/database.py`)](#appcapabilitiesdatabasepy)
    - [Schema Capability (`app/capabilities/schema.py`)](#appcapabilitiesschemapy)
    - [Database Connectors (`app/connectors/base.py`, `app/connectors/sql/postgresql.py`)](#database-connectors)
 4. [Guardrails, Safety & Policy Subsystem](#3-guardrails-safety--policy-subsystem)
+   - [Mandatory Read-Validate-Confirm-Execute Workflow](#mandatory-read--validate--confirm--execute-workflow)
    - [Policy Engine (`app/agent/runtime.py`)](#policy-engine)
    - [SQLGlot Query Validator (`app/execution/validator.py`)](#appexecutionvalidatorpy)
    - [Credential Security Store (`app/secrets.py`)](#appsecretspy)
@@ -185,6 +188,36 @@ Provides deterministic, LLM-independent goal assessment, complexity estimation, 
   - `default_skill_registry() -> SkillRegistry`: Pre-populates default skills (`read_records`, `create_record`, `update_records`, `delete_records`, `schema_analysis`, `data_cleanup`).
   - `default_tool_registry() -> ToolRegistry`: Pre-populates default tools (`get_schema`, `inspect_table`, `query_database`, `insert_record`, `update_record`, `delete_record`, `validate_sql`).
 
+### `app/agent/observer.py`
+Concise, structured lifecycle observer and terminal logger for real-time monitoring of the agent flow.
+
+- **Class `AgentEvent`**:
+  - `category`: Lifecycle badge (`REQUEST`, `ROUTER`, `SKILL`, `STATE`, `TRANSITION`, `MODEL`, `VALIDATOR`, `TOOL`, `SAFETY`, `CONFIRM`, `DATABASE`, `VERIFY`, `RETRY`, `ERROR`, `STATUS`).
+  - `trace_id`: Correlated 8-character transaction ID matching the request lifecycle.
+  - `event`: Event verb (`received`, `decision`, `selected`, `step`, `route`, `call`, `assessment`, `execute`, `completed`, etc.).
+  - `attributes`: Structured key-value telemetry (e.g. `latency_ms`, `tokens`, `pre_read`, `safe`, `rows_affected`).
+  - `to_log_line() -> str`: Formats events into column-aligned single-line terminal logs suitable for Docker/Kubernetes container monitoring.
+  - `to_otel_record() -> dict[str, Any]`: Formats events matching the OpenTelemetry LogRecord data model.
+- **Class `AgentObserver`**:
+  - `log_request(conn_id, conv_id, message, trace_id)`: Summarizes user request without leaking full or sensitive payloads.
+  - `log_routing(intent, complexity, risk, route, trace_id)`: Logs deterministic routing and policy decisions.
+  - `log_skills(skills, tools, trace_id)`: Logs selected capabilities and tools.
+  - `log_state(node, iter, trace_id, **details)`: Logs node entry and step execution.
+  - `log_transition(from_node, to_node, reason, trace_id)`: Logs conditional edge evaluations.
+  - `log_model_call(provider, model, call_type, latency_ms, status, tokens, error, trace_id)`: Logs AI model selection, latency, token usage, and status.
+  - `log_tool(tool, action, target, duration_ms, status, trace_id)`: Logs tool invocations.
+  - `log_validation(valid, operation, tables, errors, trace_id)`: Logs SQLGlot AST validation decisions.
+  - `log_safety(operation, target_table, pre_read_count, dependent_count, risk, is_safe, blockers, trace_id)`: Logs pre-write verification and blocker detections.
+  - `log_database(conn_id, operation, target_table, rows_affected, duration_ms, status, error, trace_id)`: Logs database queries.
+  - `log_verification(operation, expected, actual, verified, status, error, trace_id)`: Logs post-execution state verification.
+  - `log_confirmation(approval_id, decision, trace_id)`: Logs user confirmation and cancellation decisions.
+  - `log_retry(node, attempt, max_attempts, reason, trace_id)`: Logs transient error retries.
+  - `log_error(node, error_type, message, trace_id)`: Logs execution failures.
+  - `log_status(status, duration_ms, trace_id, **details)`: Logs final lifecycle completion status.
+  - `add_listener(fn)`: Registers external listeners or OpenTelemetry exporters.
+- **Context Variable `current_trace_id`**:
+  - Context-local correlation ID propagating across async and sync framework boundaries.
+
 ### `app/agent/prompts.py`
 Centralized LLM prompt templates:
 - `SYSTEM_PROMPT`: Base persona, SQL dialects (PostgreSQL), rules (no DDL, limit queries, parameterization).
@@ -209,6 +242,31 @@ The agent accesses database capabilities through tools defined in `app/agent/run
 | `update_record` | `HIGH` | Executes targeted UPDATE statements | `DatabaseCapability.execute_query` |
 | `delete_record` | `HIGH` | Executes approved DELETE statements | `DatabaseCapability.execute_query` |
 | `validate_sql` | `SAFE` | Validates SQL syntax, schema, and safety | `SQLValidator.validate` |
+
+### `app/capabilities/safety.py`
+Dedicated **Read & Validate** capability executing the mandatory pre-write and post-write safety verification workflow.
+
+- **Class `SafetyImpactReport`**
+  - Canonical impact assessment report returned before permitting modifications:
+    - `affected_records: list[dict[str, Any]]`: Pre-read rows matching the query criteria.
+    - `affected_count: int`: Number of target rows identified in the database.
+    - `dependent_records: dict[str, int]`: Counts of child rows in dependent tables referencing target records.
+    - `constraints: list[str]`: Active foreign keys, unique constraints, and schema rules.
+    - `potential_side_effects: list[str]`: Cascade risks, orphaned data risks, or performance warnings.
+    - `validation_errors: list[str]`: Blocker issues (e.g., 0 records found, missing WHERE clause, foreign key violations).
+    - `risk_assessment: str`: `"safe"`, `"moderate"`, or `"blocked"`.
+    - `is_safe_to_proceed: bool`: Set to `False` if any blocking condition exists.
+- **Class `ReadAndValidateCapability`**
+  - `__init__(dialect="postgres")`
+  - **`analyze_and_read(connector, connection_id, sql, schema=None) -> SafetyImpactReport`**
+    - Parses SQL AST using SQLGlot to extract target table and `WHERE` predicates.
+    - **Read Before Write**: Executes `SELECT count(*)` and pre-read `SELECT` on the live database to confirm target rows exist.
+    - **Dependency & Impact Analysis**: Inspects schema foreign keys pointing to the target table; if `DELETE`, inspects child tables (`IN (pk_keys)`) to detect blocking foreign-key constraints.
+    - Flags blockers (`0` records found, missing `WHERE` clause, child row references) and sets `is_safe_to_proceed = False`.
+  - **`verify_execution(connector, sql, pre_report, execution_result) -> dict[str, Any]`**
+    - Verifies actual affected rows match `pre_report.affected_count`.
+    - For `DELETE` queries, runs post-execution verification to ensure remaining row count is `0`.
+    - Returns structured diagnostic reporting without blind retries.
 
 ### `app/capabilities/database.py`
 High-level execution operations decoupled from agent framework.
@@ -260,26 +318,53 @@ Located in `app/connectors/`.
 The architecture implements defense-in-depth safety layers to guarantee that generated SQL cannot harm target databases.
 
 ```text
-User Request
+User Request (UPDATE, PATCH, DELETE)
     │
     ▼
-[Policy Engine] ──(Checks Intent & Row Impact)──► If CRITICAL/HIGH ──► Halt for Approval
+[Intent Classification & SQL Generation]
     │
     ▼
-[LLM SQL Generation]
+[SQLGlot AST Validator] ──(Syntax, Schema, Injection, DDL Checks)
     │
     ▼
-[SQLGlot Validator]
-    ├── Syntax Check
-    ├── Single Statement Enforcement (Blocks Multiple Statements / Injections)
-    ├── DDL Statement Blocking (DROP, ALTER, CREATE blocked)
-    ├── Table & Column Verification against Known Schema
-    ├── Missing WHERE Clause Detection (DELETE/UPDATE without WHERE flagged)
-    └── Automatic LIMIT Enforcement on SELECTs
+[Read & Validate Capability] (Read Before Write & Dependency Analysis)
+    ├── Reads matching records from live database
+    ├── Verifies count > 0 & WHERE clause present
+    ├── Inspects schema foreign-key relationships
+    ├── Queries child tables for dependent records (IN pk_keys)
+    └── Returns SafetyImpactReport
     │
-    ▼
-[Execution / OS Keyring Credential Boundary]
+    ├──► If Blockers Found (0 records, FK conflicts) ──► [Handle Validation Findings] ──► Explain & Halt
+    │
+    ▼ (Clean / Validated)
+[Single Confirmation Prompt] ──(Presents concise summary & asks user once)
+    │
+    ▼ (User confirms "yes")
+[Execute SQL & Post-Execution Verification]
+    ├── Re-validates pre-read conditions
+    ├── Executes statement
+    ├── Compares actual rows affected vs expected count
+    └── Verifies deleted records no longer exist (SELECT count(*) == 0)
 ```
+
+### Mandatory Read-Validate-Confirm-Execute Workflow
+
+For every `UPDATE`, `PATCH`, or `DELETE` operation, the system enforces a non-bypassable 4-phase sequence:
+
+1. **Read Before Write**:
+   - Live query checks (`SELECT count(*)` and `SELECT *`) verify that records identified by the user actually exist.
+   - Prevents blind mutations and validates targeting criteria before generating or executing SQL.
+2. **Dependency & Impact Analysis**:
+   - Inspects schema relationships and foreign-key constraints.
+   - Actively checks dependent child tables for referencing rows.
+   - Blocks the operation if foreign keys would be violated, avoiding database constraint failures.
+3. **Handle Validation Findings**:
+   - If 0 records exist or child dependencies are detected, execution halts immediately without creating an approval.
+   - The agent explains findings conversationally in non-technical terms with alternatives and impacts.
+4. **Single Confirmation & Post-Execution Verification**:
+   - When safe, presents a concise summary (what will change, affected count, non-blocking impacts) and prompts the user **exactly once**.
+   - Upon confirmation, executes the mutation and runs post-execution verification comparing expected vs actual affected rows.
+   - Detailed safety and verification telemetry is isolated in `technical_details` of the API response.
 
 ### Policy Engine
 Located in `app/agent/runtime.py`.
@@ -441,11 +526,26 @@ Located in `app/llm/`.
   - `generate(messages, temperature=None, max_tokens=None) -> LLMResponse`
   - `generate_structured(messages, response_model, temperature=None, max_tokens=None) -> LLMResponse`
 
+### `app/llm/gemini.py`
+- **Class `GeminiProvider(LLMProvider)`**
+  - Wraps official `google-genai` SDK calling Google Gemini models (e.g. `gemini-3.8-flash`, `gemini-2.5-flash`).
+  - Converts system messages into native `system_instruction` and user/assistant messages into `types.Content`.
+  - Supports JSON schema enforcement through `response_mime_type="application/json"` and Pydantic validation via `model_validate`.
+  - Implements exponential backoff retry for transient API errors (503 UNAVAILABLE, 429) and error mapping (`LLMTimeoutError`, `LLMError`).
+
 ### `app/llm/groq.py`
 - **Class `GroqProvider(LLMProvider)`**
   - Wraps official `groq` SDK calling models such as `openai/gpt-oss-120b`.
   - Supports JSON schema enforcement through `response_format={"type": "json_object"}` and Pydantic validation via `model_validate`.
   - Implements retry and error mapping (`LLMTimeoutError`, `LLMError`).
+
+### `app/llm/tracker.py`
+- **Class `TokenTracker`**
+  - Thread/async-safe accumulator tracking token usage for all model calls during an interaction.
+  - Computes `current_interaction` totals (`input_tokens`, `output_tokens`, `total_tokens`).
+  - Exports standardized `InteractionTokenUsage` with `current_interaction`, `conversation_total`, and `model_calls`.
+- **`active_token_tracker: ContextVar[TokenTracker | None]`**: Request-scoped context variable.
+- **`record_response_tokens(response, default_model="")`**: Safe registration of token counts from `LLMResponse`, avoiding duplicate counting via `_tokens_recorded` flag.
 
 ---
 
@@ -480,6 +580,10 @@ Located in `app/api/`.
 
 #### Interactions API (`app/api/routes/interactions.py`)
 - `POST /interactions`: Main user endpoint. Assesses goal, loads stored intelligence, executes LangGraph workflow, and returns natural-language answer with generated SQL and execution stats.
+  - **Token Usage (`token_usage` & `technical_details.token_usage`)**:
+    - **Current Interaction**: `input_tokens`, `output_tokens`, `total_tokens` consumed during the request.
+    - **Conversation Total**: Cumulative `input_tokens`, `output_tokens`, `total_tokens` across the conversation stored persistently in `conversations` SQLite table.
+    - **Model Calls**: Detailed breakdown of every individual model call made during the interaction (`model`, `input_tokens`, `output_tokens`, `total_tokens`).
 - `GET /executions/{id}`: Fetch audit record of a past execution.
 - `PATCH /schema/{schema_id}`: Enrich stored schema with domain descriptions and allowed field values.
 
@@ -506,14 +610,16 @@ Located in `app/api/`.
 | `app/schema/retrieval.py` | `SchemaRetriever` | Selects relevant schema components for given requests |
 | `app/schema/discovery/engine.py` | `SchemaDiscoveryEngine` | Introspects target database and persists versioned schema snapshots |
 | `app/storage/models.py` | `ConnectionModel`, `SchemaModel`, `ExecutionModel`, `DatabaseProfileModel`, `init_db` | SQLAlchemy ORM tables for the local SQLite metadata database |
-| `app/storage/repositories.py` | `ConnectionRepository`, `SchemaRepository`, `ExecutionRepository`, `DatabaseKnowledgeRepository` | Repository CRUD layer encapsulating SQLite transactions |
+| `app/conversation.py` | `ConversationService` | Manages conversation continuity, LLM-generated summaries, and natural approval decisions |
+| `app/storage/repositories.py` | `ConnectionRepository`, `SchemaRepository`, `ExecutionRepository`, `DatabaseKnowledgeRepository`, `ConversationRepository`, `ApprovalRepository` | Repository CRUD layer encapsulating SQLite transactions |
 | `app/secrets.py` | `CredentialStore` | Operating-system `keyring` wrapper securing passwords away from SQLite |
 | `app/exceptions.py` | `AppError`, `DangerousQueryError`, `SQLValidationError`, `ConnectionError`, `LLMError` | Centralized exception hierarchy |
 | `app/llm/base.py` | `LLMProvider`, `LLMResponse` | Abstract vendor-neutral LLM provider interface |
+| `app/llm/gemini.py` | `GeminiProvider` | Google Gemini API implementation supporting JSON structured output validation |
 | `app/llm/groq.py` | `GroqProvider` | Groq API implementation supporting JSON structured output validation |
 | `app/config.py` | `Settings`, `get_settings` | Pydantic settings loading configuration from environment |
 | `app/services.py` | `Services`, `create_services` | Service locator and dependency injection container |
 | `app/main.py` | `create_app`, `lifespan`, `start` | FastAPI application factory, lifespan management, and server runner |
 | `app/api/routes/connections.py` | `create_connection_routes` | REST endpoints for connection registration, testing, discovery, and sync |
 | `app/api/routes/interactions.py` | `create_interaction_routes` | REST endpoints for natural language interactions and execution tracking |
-| `tests/` | 38 automated test cases across 6 test modules | Regression and unit evaluation suite for runtime, validator, storage, and models |
+| `tests/` | 53 automated test cases across 8 test modules | Regression and unit evaluation suite for runtime, validator, storage, models, LLM, and chat continuity |

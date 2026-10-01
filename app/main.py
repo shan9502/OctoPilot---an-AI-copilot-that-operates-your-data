@@ -7,12 +7,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import get_settings
-from app.logging import setup_logging, get_logger
-from app.services import create_services
 from app.api.routes.connections import create_connection_routes
 from app.api.routes.interactions import create_interaction_routes
+from app.config import get_settings
 from app.exceptions import AppError
+from app.logging import get_logger, setup_logging
+from app.services import create_services
 
 logger = get_logger(__name__)
 
