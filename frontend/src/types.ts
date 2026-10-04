@@ -128,6 +128,9 @@ export interface VerificationReport {
   diagnosis?: string;
 }
 
+import type { AnalyticsResult } from './types/analytics';
+export * from './types/analytics';
+
 export interface InteractionTechnicalDetails {
   execution_id?: string | null;
   sql?: string | null;
@@ -138,6 +141,7 @@ export interface InteractionTechnicalDetails {
   safety_report?: SafetyReport | null;
   verification_report?: VerificationReport | null;
   token_usage?: InteractionTokenUsage | null;
+  analytics_result?: AnalyticsResult | null;
   error?: string | null;
 }
 
@@ -146,6 +150,7 @@ export interface InteractionResponse {
   conversation_id: string;
   user_message: string;
   response: string;
+  analytics_result?: AnalyticsResult | null;
   token_usage: InteractionTokenUsage;
   technical_details: InteractionTechnicalDetails;
 }
@@ -166,6 +171,7 @@ export interface ChatMessage {
   sender: 'user' | 'assistant';
   text: string;
   timestamp: string;
+  analytics_result?: AnalyticsResult | null;
   token_usage?: InteractionTokenUsage;
   technical_details?: InteractionTechnicalDetails;
   isApprovalPrompt?: boolean;
@@ -205,5 +211,6 @@ export interface ConversationMessage {
   conversation_id: string;
   role: 'user' | 'assistant';
   content: string;
+  analytics_result?: AnalyticsResult | null;
   created_at: string;
 }

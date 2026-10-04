@@ -65,6 +65,7 @@ class ConversationMessageResponse(BaseModel):
     conversation_id: str
     role: str  # user | assistant
     content: str
+    analytics_result: dict[str, Any] | None = None
     created_at: datetime
 
 
@@ -225,6 +226,7 @@ class InteractionTechnicalDetails(BaseModel):
     response_generation_error: str | None = None
     raw_execution_result: dict[str, Any] | None = None
     normalized_result: dict[str, Any] | None = None
+    analytics_result: dict[str, Any] | None = None
 
 
 class InteractionResponse(BaseModel):
@@ -234,6 +236,7 @@ class InteractionResponse(BaseModel):
     conversation_id: str
     user_message: str
     response: str
+    analytics_result: dict[str, Any] | None = None
     token_usage: InteractionTokenUsage = Field(default_factory=InteractionTokenUsage)
     technical_details: InteractionTechnicalDetails = Field(default_factory=InteractionTechnicalDetails)
 

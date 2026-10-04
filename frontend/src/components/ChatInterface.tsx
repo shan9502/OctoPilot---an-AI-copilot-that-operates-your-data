@@ -18,6 +18,7 @@ import { QueryResultsDrawer } from './QueryResultsDrawer';
 import { TechnicalDetailsDrawer } from './TechnicalDetailsDrawer';
 import { TokenBadge } from './TokenBadge';
 import { FluffyAvatar, determineMessageFluffyState } from './FluffyAvatar';
+import { AnalyticsCardContainer } from './analytics/AnalyticsCardContainer';
 
 interface ChatInterfaceProps {
   messages: ChatMessage[];
@@ -164,7 +165,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 state="wave"
                 size={96}
                 interactive
-                title="Hello! I'm Fluffy, your database assistant. Click me for fun reactions!"
+                title="Hello! I'm Fluffy, your Assistant. Click me for fun reactions!"
               />
             </div>
             <h2>Executive Operations Studio</h2>
@@ -230,7 +231,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 <div className="message-bubble-wrapper">
                   {/* Message Bubble Header */}
                   <div className="message-bubble-header">
-                    <span className="sender-name">{isUser ? 'You' : 'Database Assistant'}</span>
+                    <span className="sender-name">{isUser ? 'You' : 'Assistant'}</span>
                     <span className="message-timestamp">{msg.timestamp}</span>
 
                     {/* Token usage badge on assistant response */}
@@ -239,12 +240,22 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     )}
                   </div>
 
-                  {/* Message Content */}
-                  <div className="message-bubble">
+                  {/* Unified Message & Analytics Response Container */}
+                  <div className={`message-bubble ${!isUser ? 'message-bubble-assistant' : ''}`}>
                     {isUser ? (
                       <p className="user-text">{msg.text}</p>
                     ) : (
-                      <MarkdownRenderer content={msg.text} />
+                      <>
+                        <div className="message-text-content">
+                          <MarkdownRenderer content={msg.text} />
+                        </div>
+                        {msg.analytics_result &&
+                          (msg.analytics_result.dataset?.row_count ??
+                            msg.analytics_result.dataset?.rows?.length ??
+                            0) > 1 && (
+                            <AnalyticsCardContainer analytics={msg.analytics_result} />
+                          )}
+                      </>
                     )}
                   </div>
 
@@ -323,7 +334,7 @@ export const ChatInterface: React.FC<ChatInterfaceProps> = ({
             <div className="message-bubble-wrapper">
               <div className="typing-indicator-bubble">
                 <RefreshCw size={14} className="spin-icon text-indigo-400" />
-                <span>Fluffy is analyzing database schema &amp; executing...</span>
+                <span>Fluffy is analyzing the datasource &amp; executing...</span>
               </div>
             </div>
           </div>

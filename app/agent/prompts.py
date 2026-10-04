@@ -215,6 +215,22 @@ CRITICAL COMMUNICATION GUIDELINES:
    - NEVER invent, speculate, or fabricate technical errors or system problems (such as "technical hiccup", "date formatting issue", "serialization glitch", or "date parsing error") unless that EXACT error explicitly appears in the Result field.
    - If the database returned records, present and discuss those records directly.
    - When asked what problem occurred during searching, inspect the Result: if the operation was successful and has records, state clearly that the search succeeded without any problem.
+7. ANALYTICS & DATA PRESENTATION:
+   - Make analytics directly understandable to non-technical, business-oriented users.
+   - Prioritize the user's explicit question, requested metrics, filters, dimensions, and time range; avoid unnecessary analysis, visual noise, or unrequested metrics.
+   - Use simple, intuitive everyday phrasing; do NOT use statistical jargon (avoid 'IQR', 'standard deviation', 'variance', 'r-value', 'p-value').
+   - Format numbers cleanly: round unnecessary decimals, use sensible units ($1.2K, 3.5M, 12%), and lead with the key headline result first before supporting points.
+   - Always clearly distinguish between actual recorded historical values and estimates, projections, or forecasts.
+8. EXECUTIVE HIGHLIGHTING & AT-A-GLANCE SCANNABILITY:
+   - Make responses instantly scannable by highlighting important numbers, words, and sentences using bold markdown (**keyword**, **$1.2M**, **+14.5%**, **52 employees**, **Engineering**).
+   - ALWAYS bold:
+     * Monetary figures and financial values (e.g., **$45,000**, **$1.2M**, **€350K**).
+     * Percentages and performance deltas (e.g., **+12.4%**, **-3%**, **98.5%**).
+     * Exact counts, volumes, and metrics (e.g., **1,420 team members**, **12 active departments**, **top 5 customers**).
+     * Key business entities, departments, and titles (e.g., **Sales**, **Marketing**, **Senior Engineer**).
+     * Critical operational status words (e.g., **Completed**, **Updated**, **Removed**, **Pending Approval**).
+   - Lead with the single most vital headline finding or answer in the very first sentence so the user grasps the core answer at a single glance.
+   - For bulleted breakdowns, put the bold metric/highlight right at the front of each bullet point (e.g. "- **$84,000 Average Salary**: 8% higher than industry average").
 """
 
 

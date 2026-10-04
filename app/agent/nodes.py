@@ -19,8 +19,31 @@ from app.agent.prompts import (
     SYSTEM_PROMPT,
     VALIDATION_FINDINGS_PROMPT,
 )
-from app.agent.runtime import is_internal_ambiguity, resolve_intent_with_model
+from app.agent.runtime import AutonomousRuntime, is_internal_ambiguity, resolve_intent_with_model
 from app.agent.state import AgentState
+from app.analytics.engine import AnalyticsEngine
+from app.analytics.profiler import DataProfiler
+from app.analytics.selector import VisualizationSelector
+from app.analytics.schemas import (
+    AnalyticsMetadata,
+    AnalyticsResult,
+    AnalyticsStatus,
+    AnomalyArtifact,
+    ChartArtifact,
+    ChartEncoding,
+    ChartType,
+    DatasetPayload,
+    EncodingDataType,
+    EncodingField,
+    ForecastArtifact,
+    InsightEvidence,
+    InsightPayload,
+    InsightSeverity,
+    KPIArtifact,
+    KPIDelta,
+    TableArtifact,
+)
+from app.analytics.validator import AnalyticsValidator
 from app.capabilities.database import DatabaseCapability
 from app.capabilities.safety import ReadAndValidateCapability, SafetyImpactReport
 from app.capabilities.schema import SchemaCapability
@@ -64,6 +87,30 @@ def format_verified_result(
         row_vals = ["null" if row.get(c) is None else str(row.get(c)) for c in columns]
         lines.append("| " + " | ".join(row_vals) + " |")
     return "\n".join(lines)
+
+
+def _format_friendly_val(val: Any, is_currency: bool = False) -> str:
+    """Format numeric values into clean, human-friendly text (e.g. $15.4K, 2.5M, 15,441)."""
+    if val is None:
+        return "N/A"
+    try:
+        num = float(val)
+    except (ValueError, TypeError):
+        return str(val)
+
+    prefix = "$" if is_currency else ""
+    abs_num = abs(num)
+    if abs_num >= 1_000_000:
+        s = f"{num / 1_000_000:.1f}M".replace(".0M", "M")
+    elif abs_num >= 1_000:
+        s = f"{num / 1_000:.1f}K".replace(".0K", "K")
+    elif abs(num - round(num)) < 1e-4:
+        s = f"{int(round(num)):,}"
+    else:
+        s = f"{num:.1f}"
+
+    return f"{prefix}{s}"
+
 
 
 class AgentNodes:
@@ -503,6 +550,307 @@ class AgentNodes:
 
         return updates
 
+    # ── 6b. Process Analytics ──────────────────────────────────────────
+
+    def process_analytics(self, state: AgentState) -> dict[str, Any]:
+        """Profile data, run analytical algorithms, and generate validated analytics.v1 artifacts."""
+        trace_id = state.get("trace_id")
+        observer.log_state(node="process_analytics", trace_id=trace_id)
+
+        execution = state.get("execution_result", {})
+        rows = execution.get("rows", [])
+        columns = execution.get("columns", [])
+        goal = state.get("user_request", "")
+
+        # If there are no rows or only a single row / single record, an analytical view
+        # is NOT needed. Single record lookups or single row outputs are presented cleanly
+        # through the natural language response without distracting analytical containers.
+        if not rows or len(rows) <= 1:
+            return {
+                "analytics_result": None,
+                "data_profile": DataProfiler.profile(columns=columns, rows=rows).to_dict() if rows else {},
+            }
+
+        profile = DataProfiler.profile(columns=columns, rows=rows)
+        skills, tools = AutonomousRuntime.match_analytics_capabilities(goal, profile)
+
+        artifacts: list[Any] = []
+        insights: list[InsightPayload] = []
+
+        # 1. Complete / Comprehensive Analysis / Dashboard
+        if "dashboard_skill" in skills or any(w in goal.lower() for w in ("complete analysis", "comprehensive analysis", "full breakdown", "dashboard")):
+            if profile.has_numeric_measure:
+                measure_col = profile.measures[0]
+                stats = AnalyticsEngine.compute_descriptive_stats(rows, measure_col)
+                is_curr = any(w in measure_col for w in ("salary", "revenue", "cost", "comp", "price", "budget"))
+                unit_str = "USD" if is_curr else None
+                artifacts.append(KPIArtifact(title=f"Average {measure_col.replace('_', ' ').title()}", value=stats["mean"], unit=unit_str))
+                artifacts.append(KPIArtifact(title=f"Median {measure_col.replace('_', ' ').title()}", value=stats["median"], unit=unit_str))
+                anomalies = AnalyticsEngine.detect_anomalies(rows, measure_col)
+                if anomalies:
+                    artifacts.append(
+                        AnomalyArtifact(
+                            title=f"Unusual {measure_col.replace('_', ' ').title()} Outliers",
+                            measure=measure_col,
+                            anomaly_count=len(anomalies),
+                            anomalous_points=anomalies[:5],
+                        )
+                    )
+                if profile.has_time_dimension:
+                    time_col = profile.temporal_dimensions[0]
+                    artifacts.append(
+                        ChartArtifact(
+                            title=f"{measure_col.replace('_', ' ').title()} Trend",
+                            chart_type=ChartType.LINE,
+                            encoding=ChartEncoding(
+                                x=EncodingField(field=time_col, type=EncodingDataType.TEMPORAL),
+                                y=EncodingField(field=measure_col, type=EncodingDataType.QUANTITATIVE),
+                            ),
+                        )
+                    )
+                elif profile.categorical_dimensions:
+                    cat_col = profile.categorical_dimensions[0]
+                    artifacts.append(
+                        ChartArtifact(
+                            title=f"{measure_col.replace('_', ' ').title()} by {cat_col.replace('_', ' ').title()}",
+                            chart_type=ChartType.BAR,
+                            encoding=ChartEncoding(
+                                x=EncodingField(field=cat_col, type=EncodingDataType.NOMINAL),
+                                y=EncodingField(field=measure_col, type=EncodingDataType.QUANTITATIVE),
+                            ),
+                        )
+                    )
+                avg_fmt = _format_friendly_val(stats['mean'], is_curr)
+                med_fmt = _format_friendly_val(stats['median'], is_curr)
+                min_fmt = _format_friendly_val(stats['min'], is_curr)
+                max_fmt = _format_friendly_val(stats['max'], is_curr)
+                evidence = AnalyticsEngine.extract_evidence(measure_col, rows)
+                insights.append(
+                    InsightPayload(
+                        text=f"{measure_col.replace('_', ' ').title()} averages {avg_fmt} (typical: {med_fmt}), spanning from {min_fmt} to {max_fmt} across {stats['count']:,} records.",
+                        severity=InsightSeverity.INFO,
+                        evidence=evidence,
+                    )
+                )
+
+        # 2. Forecasting / Prediction
+        elif "forecasting_skill" in skills or "forecasting_prediction" in tools:
+            if profile.has_time_dimension and profile.has_numeric_measure:
+                time_col = profile.temporal_dimensions[0]
+                measure_col = profile.measures[0]
+                forecast_pts = AnalyticsEngine.forecast_time_series(rows, time_col, measure_col, horizon=2)
+                if forecast_pts:
+                    artifacts.append(
+                        ForecastArtifact(
+                            title=f"{measure_col.replace('_', ' ').title()} Forecast",
+                            time_dimension=time_col,
+                            measure=measure_col,
+                            horizon=2,
+                            confidence_level=0.95,
+                            model_method="holt_linear_trend",
+                            series=forecast_pts,
+                            is_estimate=True,
+                            training_period=[str(rows[0].get(time_col)), str(rows[-1].get(time_col))] if rows else None,
+                        )
+                    )
+                    artifacts.append(
+                        ChartArtifact(
+                            title=f"Projected {measure_col.replace('_', ' ').title()} Progression",
+                            chart_type=ChartType.LINE,
+                            is_estimate=True,
+                            encoding=ChartEncoding(
+                                x=EncodingField(field=time_col, type=EncodingDataType.TEMPORAL, title=time_col.replace('_', ' ').title()),
+                                y=EncodingField(field=measure_col, type=EncodingDataType.QUANTITATIVE, title=measure_col.replace('_', ' ').title()),
+                            ),
+                        )
+                    )
+                    evidence = AnalyticsEngine.extract_evidence(measure_col, rows, dimension=time_col)
+                    pred_step = next((p for p in forecast_pts if p.status == "predicted"), None)
+                    is_curr = any(w in measure_col for w in ("salary", "revenue", "cost", "comp", "price", "budget"))
+                    proj_val = _format_friendly_val(pred_step.value, is_curr) if pred_step else "projected trend"
+                    insights.append(
+                        InsightPayload(
+                            text=f"Projected {measure_col.replace('_', ' ').title()}: Estimated to reach approximately {proj_val} over the next period (projection based on historical data).",
+                            severity=InsightSeverity.INFO,
+                            confidence=0.92,
+                            evidence=evidence,
+                        )
+                    )
+
+        # 3. Distribution / Histogram
+        elif "statistical_analysis_skill" in skills and any(w in goal.lower() for w in ("distribution", "histogram", "spread", "variance", "percentile")):
+            if profile.has_numeric_measure:
+                measure_col = profile.measures[0]
+                stats = AnalyticsEngine.compute_descriptive_stats(rows, measure_col)
+                if stats["count"] > 0:
+                    is_curr = any(w in measure_col for w in ("salary", "revenue", "cost", "comp", "price", "budget"))
+                    artifacts.append(
+                        KPIArtifact(
+                            title=f"Median {measure_col.replace('_', ' ').title()}",
+                            value=stats["median"],
+                            unit="USD" if is_curr else None,
+                        )
+                    )
+                    if stats["bins"]:
+                        formatted_bins = []
+                        for b in stats["bins"]:
+                            bin_dict = dict(b)
+                            bin_dict[measure_col] = b.get("count", 0)
+                            formatted_bins.append(bin_dict)
+                        artifacts.append(
+                            ChartArtifact(
+                                title=f"{measure_col.replace('_', ' ').title()} Distribution",
+                                chart_type=ChartType.HISTOGRAM,
+                                encoding=ChartEncoding(
+                                    x=EncodingField(field="label", type=EncodingDataType.NOMINAL, title="Range"),
+                                    y=EncodingField(field="count", type=EncodingDataType.QUANTITATIVE, aggregate="count", title="Frequency"),
+                                ),
+                                metadata={"stats": stats, "bins": formatted_bins},
+                            )
+                        )
+                    med_fmt = _format_friendly_val(stats['median'], is_curr)
+                    q1_fmt = _format_friendly_val(stats.get('q25', stats.get('q1')), is_curr)
+                    q3_fmt = _format_friendly_val(stats.get('q75', stats.get('q3')), is_curr)
+                    evidence = AnalyticsEngine.extract_evidence(measure_col, rows)
+                    insights.append(
+                        InsightPayload(
+                            text=f"Typical {measure_col.replace('_', ' ').title()} is {med_fmt}, with the middle 50% of records falling between {q1_fmt} and {q3_fmt}.",
+                            severity=InsightSeverity.INFO,
+                            evidence=evidence,
+                        )
+                    )
+
+        # 4. Correlation / Factors
+        elif "correlation_analysis" in tools and profile.has_multiple_measures:
+            col_x = profile.measures[0]
+            col_y = profile.measures[1]
+            corr = AnalyticsEngine.compute_correlation(rows, col_x, col_y)
+            artifacts.append(
+                ChartArtifact(
+                    title=f"{col_y.replace('_', ' ').title()} vs {col_x.replace('_', ' ').title()}",
+                    chart_type=ChartType.SCATTER,
+                    encoding=ChartEncoding(
+                        x=EncodingField(field=col_x, type=EncodingDataType.QUANTITATIVE, title=col_x.replace('_', ' ').title()),
+                        y=EncodingField(field=col_y, type=EncodingDataType.QUANTITATIVE, title=col_y.replace('_', ' ').title()),
+                    ),
+                    metadata={"correlation": corr},
+                )
+            )
+            evidence = InsightEvidence(
+                metric=col_y,
+                dimension=col_x,
+                values=[corr.get("coefficient")],
+                sample_size=corr.get("sample_size"),
+            )
+            strength_desc = corr.get("strength", "moderate").replace("_", " ")
+            coeff = corr.get("coefficient", 0.0)
+            direction = "rises" if coeff > 0 else "decreases"
+            x_title = col_x.replace('_', ' ').title()
+            y_title = col_y.replace('_', ' ').title()
+            insights.append(
+                InsightPayload(
+                    text=f"{y_title} generally {direction} as {x_title} increases ({strength_desc} correlation).",
+                    severity=InsightSeverity.INFO,
+                    evidence=evidence,
+                )
+            )
+
+        # 5. Time Series Trend (Historical)
+        elif "time_series_analysis" in tools and profile.has_time_dimension and profile.has_numeric_measure:
+            time_col = profile.temporal_dimensions[0]
+            measure_col = profile.measures[0]
+            trend = AnalyticsEngine.compute_time_series_trend(rows, time_col, measure_col)
+            delta_pct = trend.get('delta_percentage', 0.0)
+            artifacts.append(
+                KPIArtifact(
+                    title=f"Net Change ({trend.get('first_period')} - {trend.get('last_period')})",
+                    value=f"{delta_pct:+.1f}%",
+                    delta=KPIDelta(
+                        value=abs(delta_pct),
+                        direction=trend.get("trend_direction", "flat"),
+                        comparison=f"vs {trend.get('first_period')}",
+                    ),
+                )
+            )
+            artifacts.append(
+                ChartArtifact(
+                    title=f"{measure_col.replace('_', ' ').title()} Over Time",
+                    chart_type=ChartType.LINE,
+                    encoding=ChartEncoding(
+                        x=EncodingField(field=time_col, type=EncodingDataType.TEMPORAL, title=time_col.replace('_', ' ').title()),
+                        y=EncodingField(field=measure_col, type=EncodingDataType.QUANTITATIVE, title=measure_col.replace('_', ' ').title()),
+                    ),
+                )
+            )
+            evidence = AnalyticsEngine.extract_evidence(measure_col, rows, dimension=time_col)
+            verb = "increased" if delta_pct > 0 else ("decreased" if delta_pct < 0 else "remained flat")
+            insights.append(
+                InsightPayload(
+                    text=f"{measure_col.replace('_', ' ').title()} {verb} by {abs(delta_pct):.1f}% between {trend.get('first_period')} and {trend.get('last_period')}.",
+                    severity=InsightSeverity.POSITIVE if trend.get("trend_direction") == "up" else (InsightSeverity.WARNING if trend.get("trend_direction") == "down" else InsightSeverity.INFO),
+                    evidence=evidence,
+                )
+            )
+
+        # 6. Generic Intelligent Visualization Selection (Loosely Coupled Contract)
+        if not artifacts:
+            generic_art = VisualizationSelector.select_visualization(goal, profile, rows)
+            if generic_art:
+                artifacts.append(generic_art)
+                if hasattr(generic_art, "insights") and generic_art.insights:
+                    lead_measure = (
+                        generic_art.measures[0]
+                        if getattr(generic_art, "measures", None)
+                        else (profile.measures[0] if profile.measures else profile.columns[0])
+                    )
+                    insights.append(
+                        InsightPayload(
+                            text=generic_art.insights[0],
+                            severity=InsightSeverity.INFO,
+                            evidence=AnalyticsEngine.extract_evidence(lead_measure, rows),
+                        )
+                    )
+
+        # If no analytical artifacts and no insights were generated, suppress analytical view
+        if not artifacts and not insights:
+            return {
+                "analytics_result": None,
+                "data_profile": profile.to_dict(),
+                "selected_skills": skills,
+                "selected_tools": tools,
+            }
+
+        # Assemble canonical result and pass through strict validator
+        res_obj = AnalyticsResult(
+            schema_version="analytics.v1",
+            type="analytics_result",
+            status=AnalyticsStatus.SUCCESS,
+            dataset=DatasetPayload(
+                columns=profile.columns,
+                dtypes=profile.dtypes,
+                rows=rows,
+                row_count=profile.row_count,
+            ),
+            artifacts=artifacts,
+            insights=insights,
+            metadata=AnalyticsMetadata(
+                skills_invoked=skills,
+                tools_used=tools,
+                sample_size=profile.row_count,
+                execution_time_ms=execution.get("duration_ms", 0.0),
+            ),
+        )
+
+        validation = AnalyticsValidator.validate_and_sanitize(res_obj)
+        sanitized_dict = validation.sanitized_result.to_sanitized_dict()
+
+        return {
+            "analytics_result": sanitized_dict,
+            "data_profile": profile.to_dict(),
+            "selected_skills": skills,
+            "selected_tools": tools,
+        }
+
     # ── 7. Respond ─────────────────────────────────────────────────────
 
     def generate_response(self, state: AgentState) -> dict[str, Any]:
@@ -510,11 +858,29 @@ class AgentNodes:
         trace_id = state.get("trace_id")
         observer.log_state(node="respond", trace_id=trace_id)
         execution = state.get("execution_result", {})
+        analytics_result = state.get("analytics_result")
+
+        # Include analytics context if present
+        extra_analytics_context = ""
+        if analytics_result:
+            insights = analytics_result.get("insights", [])
+            kpis = [a for a in analytics_result.get("artifacts", []) if a.get("type") == "kpi"]
+            forecasts = [a for a in analytics_result.get("artifacts", []) if a.get("type") == "forecast"]
+            context_parts = []
+            if kpis:
+                context_parts.append("Key Metrics: " + ", ".join(f"{k.get('title')}: {k.get('value')}" for k in kpis))
+            if insights:
+                context_parts.append("Key Insights: " + " ".join(ins.get("text", "") for ins in insights))
+            if forecasts:
+                context_parts.append("Forecast Note: Projected values are estimates based on historical trends, not recorded actuals. Clearly present future figures as estimates.")
+            if context_parts:
+                extra_analytics_context = "\nAnalytics Findings:\n" + "\n".join(context_parts)
+
         prompt = RESPONSE_PROMPT.format(
             user_request=state.get("user_request", ""),
             sql=state.get("generated_sql", ""),
             operation=state.get("intent", ""),
-            result=json.dumps(execution, default=str)[:3000],  # cap size
+            result=json.dumps(execution, default=str)[:3000] + extra_analytics_context,
         )
 
         try:
@@ -530,6 +896,20 @@ class AgentNodes:
             logger.error("Response generation failed: %s", e)
             observer.log_error(node="respond", error_type=type(e).__name__, message=str(e), trace_id=trace_id)
             observer.log_response_error(error_type=type(e).__name__, message=str(e), fallback_used=True, trace_id=trace_id)
+            if analytics_result and analytics_result.get("insights"):
+                # Clean verified analytics fallback message
+                insights_summary = "\n".join(f"- {ins.get('text')}" for ins in analytics_result.get("insights", []))
+                kpi_summary = "\n".join(f"- **{art.get('title')}**: {art.get('value')}" for art in analytics_result.get("artifacts", []) if art.get("type") == "kpi")
+                text_blocks = ["Analysis Complete:"]
+                if kpi_summary:
+                    text_blocks.append(kpi_summary)
+                if insights_summary:
+                    text_blocks.append("\n**Findings:**\n" + insights_summary)
+                return {
+                    "final_response": "\n".join(text_blocks),
+                    "llm_error": str(e),
+                    "response_generation_error": str(e),
+                }
             if execution.get("status") == "success":
                 verified_text = format_verified_result(
                     columns=execution.get("columns", []),

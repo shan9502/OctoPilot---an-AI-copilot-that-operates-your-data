@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.exceptions import ConnectionNotFoundError, ExecutionNotFoundError, SchemaNotFoundError
 from app.storage.models import (
+    AnalyticsRecordModel,
     ApprovalModel,
     ConnectionModel,
     ConversationMessageModel,
@@ -373,11 +374,22 @@ class ConversationRepository:
                 raise ValueError("Conversation was not found for this connection")
             return obj
 
-    def add_message(self, conversation_id: str, role: str, content: str) -> ConversationMessageModel:
+    def add_message(
+        self,
+        conversation_id: str,
+        role: str,
+        content: str,
+        analytics_json: str | None = None,
+    ) -> ConversationMessageModel:
         if role not in {"user", "assistant"}:
             raise ValueError("Conversation message role must be user or assistant")
         with self._sf() as s:
-            obj = ConversationMessageModel(conversation_id=conversation_id, role=role, content=content)
+            obj = ConversationMessageModel(
+                conversation_id=conversation_id,
+                role=role,
+                content=content,
+                analytics_json=analytics_json,
+            )
             s.add(obj)
             s.commit()
             s.refresh(obj)
@@ -488,3 +500,63 @@ class ApprovalRepository:
             s.commit()
             s.refresh(obj)
             return obj
+
+
+class AnalyticsRepository:
+    """Stores and queries durable analytical execution records."""
+
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        self._sf = session_factory
+
+    def create(
+        self,
+        *,
+        connection_id: str,
+        conversation_id: str | None = None,
+        execution_id: str | None = None,
+        user_request: str,
+        status: str = "success",
+        schema_version: str = "analytics.v1",
+        analytics_json: str,
+    ) -> AnalyticsRecordModel:
+        with self._sf() as s:
+            obj = AnalyticsRecordModel(
+                connection_id=connection_id,
+                conversation_id=conversation_id,
+                execution_id=execution_id,
+                user_request=user_request,
+                status=status,
+                schema_version=schema_version,
+                analytics_json=analytics_json,
+            )
+            s.add(obj)
+            s.commit()
+            s.refresh(obj)
+            return obj
+
+    def get(self, record_id: str) -> AnalyticsRecordModel:
+        with self._sf() as s:
+            obj = s.get(AnalyticsRecordModel, record_id)
+            if obj is None:
+                raise ValueError(f"Analytics record '{record_id}' not found")
+            return obj
+
+    def list_by_conversation(self, conversation_id: str) -> Sequence[AnalyticsRecordModel]:
+        with self._sf() as s:
+            return list(
+                s.query(AnalyticsRecordModel)
+                .filter_by(conversation_id=conversation_id)
+                .order_by(AnalyticsRecordModel.created_at.asc())
+                .all()
+            )
+
+    def list_by_connection(self, connection_id: str, *, limit: int = 50) -> Sequence[AnalyticsRecordModel]:
+        with self._sf() as s:
+            return list(
+                s.query(AnalyticsRecordModel)
+                .filter_by(connection_id=connection_id)
+                .order_by(AnalyticsRecordModel.created_at.desc())
+                .limit(limit)
+                .all()
+            )
+

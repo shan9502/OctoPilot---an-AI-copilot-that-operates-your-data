@@ -6,6 +6,7 @@ from app.conversation import ConversationService
 from app.llm.base import LLMResponse
 from app.storage.models import init_db
 from app.storage.repositories import (
+    AnalyticsRepository,
     ApprovalRepository,
     ConnectionRepository,
     ConversationRepository,
@@ -295,4 +296,158 @@ def test_runtime_assess_and_understand_intent_unified_agreement():
 
     # CRITICAL: Decision model executes exactly once; understand_intent reuses its result without a second call
     assert decision_llm.generate_structured.call_count == 1
+
+
+def test_conversation_messages_persist_and_restore_analytics(tmp_path):
+    sf = init_db(str(tmp_path / "analytics_test.db"))
+    conn_repo = ConnectionRepository(sf)
+    conv_repo = ConversationRepository(sf)
+    conn = conn_repo.create(name="Analytics DB", database_type="postgresql", connection_metadata={})
+
+    service = ConversationService(conv_repo, _SummaryLLM())  # type: ignore[arg-type]
+    conv = service.begin(conn.id, None)
+
+    sample_analytics = {
+        "version": "analytics.v1",
+        "status": "success",
+        "intent": "distribution",
+        "layout": "chart_dominant",
+        "summary": "Monthly revenue distribution analysis.",
+        "kpis": [{"label": "Total Revenue", "value": 500000.0, "format": "currency"}],
+        "datasets": [{
+            "id": "rev_by_month",
+            "title": "Revenue by Month",
+            "columns": [{"name": "month", "data_type": "string"}, {"name": "rev", "data_type": "number"}],
+            "rows": [{"month": "Jan", "rev": 10000}, {"month": "Feb", "rev": 15000}],
+            "row_count": 2,
+        }],
+        "visualizations": [{
+            "id": "viz_rev",
+            "type": "bar",
+            "title": "Monthly Revenue",
+            "dataset_id": "rev_by_month",
+            "mapping": {"x": "month", "y": "rev"},
+        }],
+        "insights": [],
+        "evidence": {
+            "query": "SELECT month, rev FROM sales",
+            "source_tables": ["sales"],
+            "row_count": 2,
+            "truncated": False,
+        },
+        "follow_ups": [],
+        "errors": [],
+    }
+
+    service.record_user(conv.id, "Show monthly revenue distribution")
+    service.complete_turn(
+        conv,
+        "Show monthly revenue distribution",
+        "Here is the revenue distribution across months.",
+        analytics_result=sample_analytics,
+    )
+
+    messages = conv_repo.get_messages(conv.id)
+    assert len(messages) == 2
+    assert messages[0].role == "user"
+    assert messages[0].analytics_json is None
+    assert messages[1].role == "assistant"
+    assert messages[1].analytics_json is not None
+
+    import json
+    parsed = json.loads(messages[1].analytics_json)
+    assert parsed["version"] == "analytics.v1"
+    assert parsed["intent"] == "distribution"
+    assert parsed["kpis"][0]["value"] == 500000.0
+
+
+def test_analytics_repository_and_routes(tmp_path):
+    import json
+    from unittest.mock import MagicMock
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.routes.conversations import create_conversation_routes
+
+    sf = init_db(str(tmp_path / "analytics_repo_test.db"))
+    conn_repo = ConnectionRepository(sf)
+    conv_repo = ConversationRepository(sf)
+    analytics_repo = AnalyticsRepository(sf)
+    conn = conn_repo.create(name="Test DB", database_type="postgresql", connection_metadata={})
+    conv = conv_repo.create(conn.id)
+
+    sample_analytics = {
+        "version": "analytics.v1",
+        "status": "success",
+        "intent": "statistical_analysis",
+        "layout": "kpi_dominant",
+        "summary": "Descriptive statistics for salaries.",
+        "kpis": [{"label": "Mean Salary", "value": 75000.0, "format": "currency"}],
+        "datasets": [],
+        "visualizations": [],
+        "insights": [],
+        "evidence": {"query": "SELECT salary FROM salaries", "source_tables": ["salaries"], "row_count": 100, "truncated": False},
+        "follow_ups": [],
+        "errors": [],
+    }
+
+    # Test AnalyticsRepository CRUD
+    record = analytics_repo.create(
+        connection_id=conn.id,
+        conversation_id=conv.id,
+        execution_id="exec-456",
+        user_request="Analyze salary stats",
+        status="success",
+        schema_version="analytics.v1",
+        analytics_json=json.dumps(sample_analytics),
+    )
+    assert record.id is not None
+    assert record.user_request == "Analyze salary stats"
+
+    fetched = analytics_repo.get(record.id)
+    assert fetched.id == record.id
+    assert fetched.status == "success"
+
+    by_conv = analytics_repo.list_by_conversation(conv.id)
+    assert len(by_conv) == 1
+    assert by_conv[0].id == record.id
+
+    by_conn = analytics_repo.list_by_connection(conn.id)
+    assert len(by_conn) == 1
+    assert by_conn[0].id == record.id
+
+    # Test conversation message with analytics via API
+    service = ConversationService(conv_repo, _SummaryLLM())  # type: ignore[arg-type]
+    service.complete_turn(
+        conv,
+        "Analyze salary stats",
+        "Here are the salary statistics.",
+        analytics_result=sample_analytics,
+    )
+
+    mock_services = MagicMock()
+    mock_services.conversations._repository = conv_repo
+    mock_services.connection_repo = conn_repo
+    mock_services.analytics_repo = analytics_repo
+
+    app = FastAPI()
+    app.include_router(create_conversation_routes(mock_services))
+    client = TestClient(app)
+
+    # 1. GET /conversations/{id}/messages restores analytics_result
+    resp = client.get(f"/conversations/{conv.id}/messages")
+    assert resp.status_code == 200
+    msgs = resp.json()
+    assert len(msgs) == 1
+    assert msgs[0]["analytics_result"] is not None
+    assert msgs[0]["analytics_result"]["intent"] == "statistical_analysis"
+    assert msgs[0]["analytics_result"]["kpis"][0]["value"] == 75000.0
+
+    # 2. GET /conversations/{id}/analytics retrieves durable records
+    analytics_resp = client.get(f"/conversations/{conv.id}/analytics")
+    assert analytics_resp.status_code == 200
+    analytics_records = analytics_resp.json()
+    assert len(analytics_records) == 1
+    assert analytics_records[0]["user_request"] == "Analyze salary stats"
+    assert analytics_records[0]["analytics_data"]["version"] == "analytics.v1"
+
 

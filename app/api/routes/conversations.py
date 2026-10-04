@@ -1,6 +1,8 @@
-﻿"""Conversation history routes."""
+"""Conversation history routes."""
 
 from __future__ import annotations
+
+import json
 
 from fastapi import APIRouter, HTTPException
 
@@ -42,22 +44,57 @@ def create_conversation_routes(services: Services) -> APIRouter:
 
     @router.get("/{conversation_id}/messages", response_model=list[ConversationMessageResponse])
     def get_conversation_messages(conversation_id: str):
-        """Return all messages in a conversation in chronological order."""
+        """Return all messages in a conversation in chronological order with restored analytical data."""
         try:
             services.conversations._repository.get(conversation_id)
         except ValueError:
             raise HTTPException(status_code=404, detail="Conversation not found")
 
         msgs = services.conversations._repository.get_messages(conversation_id)
-        return [
-            ConversationMessageResponse(
-                id=m.id,
-                conversation_id=m.conversation_id,
-                role=m.role,
-                content=m.content,
-                created_at=m.created_at,
+        results = []
+        for m in msgs:
+            analytics_res = None
+            if getattr(m, "analytics_json", None):
+                try:
+                    analytics_res = json.loads(m.analytics_json)
+                except Exception:
+                    analytics_res = None
+            results.append(
+                ConversationMessageResponse(
+                    id=m.id,
+                    conversation_id=m.conversation_id,
+                    role=m.role,
+                    content=m.content,
+                    analytics_result=analytics_res,
+                    created_at=m.created_at,
+                )
             )
-            for m in msgs
-        ]
+        return results
+
+    @router.get("/{conversation_id}/analytics")
+    def get_conversation_analytics(conversation_id: str):
+        """Return all durable analytics records generated in this conversation."""
+        if not services.analytics_repo:
+            return []
+        records = services.analytics_repo.list_by_conversation(conversation_id)
+        results = []
+        for r in records:
+            payload = None
+            try:
+                payload = json.loads(r.analytics_json)
+            except Exception:
+                payload = None
+            results.append({
+                "id": r.id,
+                "connection_id": r.connection_id,
+                "conversation_id": r.conversation_id,
+                "execution_id": r.execution_id,
+                "user_request": r.user_request,
+                "status": r.status,
+                "schema_version": r.schema_version,
+                "analytics_data": payload,
+                "created_at": r.created_at,
+            })
+        return results
 
     return router

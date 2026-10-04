@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from app.llm.base import LLMProvider
 from app.storage.models import ConversationModel
 from app.storage.repositories import ConversationRepository
@@ -80,9 +83,26 @@ class ConversationService:
             parts.append(f"Recent Dialogue:\n{dialogue.strip()}")
         return "\n\n".join(parts) if parts else "No previous conversation context."
 
-    def complete_turn(self, conversation: ConversationModel, user_message: str, assistant_response: str) -> str:
+    def complete_turn(
+        self,
+        conversation: ConversationModel,
+        user_message: str,
+        assistant_response: str,
+        analytics_result: dict[str, Any] | None = None,
+    ) -> str:
         """Persist the response and update summary; use a safe fallback on LLM failure."""
-        self._repository.add_message(conversation.id, "assistant", assistant_response)
+        analytics_json = None
+        if analytics_result is not None:
+            try:
+                analytics_json = json.dumps(analytics_result, default=str)
+            except Exception:
+                analytics_json = None
+        self._repository.add_message(
+            conversation.id,
+            "assistant",
+            assistant_response,
+            analytics_json=analytics_json,
+        )
         prompt = SUMMARY_PROMPT.format(
             summary=conversation.summary or "No previous context.",
             user_message=user_message,

@@ -74,6 +74,10 @@ class AgentState(TypedDict, total=False):
     final_answer: str
     response_generation_error: str
 
+    # ── Analytics ──
+    analytics_result: dict[str, Any]
+    data_profile: dict[str, Any]
+
     # ── Control ──
     error: str
     tool_error: str

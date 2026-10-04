@@ -32,6 +32,7 @@ def build_agent_graph(nodes: AgentNodes) -> StateGraph:
     graph.add_node("read_and_validate", nodes.read_and_validate)
     graph.add_node("handle_validation_findings", nodes.handle_validation_findings)
     graph.add_node("execute_sql", nodes.execute_sql)
+    graph.add_node("process_analytics", nodes.process_analytics)
     graph.add_node("respond", nodes.generate_response)
     graph.add_node("handle_error", nodes.handle_error)
     graph.add_node("handle_clarification", nodes.handle_clarification)
@@ -85,7 +86,16 @@ def build_agent_graph(nodes: AgentNodes) -> StateGraph:
         },
     )
 
-    graph.add_edge("execute_sql", "respond")
+    graph.add_conditional_edges(
+        "execute_sql",
+        _route_after_execution,
+        {
+            "analytics": "process_analytics",
+            "respond": "respond",
+            "error": "handle_error",
+        },
+    )
+    graph.add_edge("process_analytics", "respond")
     graph.add_edge("respond", END)
     graph.add_edge("handle_error", END)
     graph.add_edge("handle_clarification", END)
@@ -214,3 +224,55 @@ def _route_after_read_and_validate(state: AgentState) -> str:
 
     observer.log_transition(from_node="read_and_validate", to_node="execute_sql", trace_id=trace_id)
     return "execute"
+
+
+def _route_after_execution(state: AgentState) -> str:
+    trace_id = state.get("trace_id")
+    if state.get("error"):
+        observer.log_transition(from_node="execute_sql", to_node="handle_error", reason="execution_error", trace_id=trace_id)
+        return "error"
+
+    intent = (state.get("intent") or "").lower()
+    selected_skills = state.get("selected_skills", [])
+    selected_tools = state.get("selected_tools", [])
+    goal = (state.get("user_request") or "").lower()
+
+    has_analytics_skills = any(
+        "analysis" in s or "forecast" in s or "dashboard" in s or "visualization" in s
+        for s in selected_skills
+    )
+    has_analytics_tools = any(
+        t in selected_tools
+        for t in (
+            "statistical_analysis",
+            "time_series_analysis",
+            "anomaly_detection",
+            "correlation_analysis",
+            "forecasting_prediction",
+        )
+    )
+    has_analytics_intent = intent == "analysis" or any(
+        w in goal
+        for w in (
+            "trend",
+            "forecast",
+            "predict",
+            "distribution",
+            "correlation",
+            "histogram",
+            "growth",
+            "breakdown",
+            "compensation",
+            "analysis",
+            "analyze",
+            "compare",
+            "how many",
+        )
+    )
+
+    if has_analytics_intent or has_analytics_skills or has_analytics_tools:
+        observer.log_transition(from_node="execute_sql", to_node="process_analytics", reason="analytics_enrichment", trace_id=trace_id)
+        return "analytics"
+
+    observer.log_transition(from_node="execute_sql", to_node="respond", reason="direct_response", trace_id=trace_id)
+    return "respond"

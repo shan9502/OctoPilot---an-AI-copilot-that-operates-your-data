@@ -79,6 +79,10 @@ class SkillDefinition:
     risk: Risk = Risk.SAFE
     permissions: tuple[str, ...] = ()
     constraints: tuple[str, ...] = ()
+    category: str = "crud"  # crud | analytics | visualization | export
+    requires: tuple[str, ...] = ()
+    supports: tuple[str, ...] = ()
+    cost: str = "low"  # low | medium | high
 
 
 @dataclass(frozen=True)
@@ -87,6 +91,12 @@ class ToolDefinition:
     description: str
     handler: Callable[..., Any] | None = None
     risk: Risk = Risk.SAFE
+    category: str = "crud"  # crud | analytics | visualization | export
+    requires: tuple[str, ...] = ()
+    supports: tuple[str, ...] = ()
+    cost: str = "low"  # low | medium | high
+    input_schema: dict[str, Any] = field(default_factory=dict)
+    output_schema: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -249,7 +259,12 @@ class AutonomousRuntime:
             "create": ("create", "add", "insert", "new "),
             "cleanup": ("deduplicate", "duplicate", "clean up", "cleanup"),
             "diagnostic": ("diagnose", "why", "broken", "error"),
-            "analysis": ("analyse", "analyze", "trend", "compare", "aggregate"),
+            "analysis": (
+                "analyse", "analyze", "trend", "compare", "aggregate",
+                "distribution", "histogram", "correlation", "forecast", "predict",
+                "statistic", "breakdown", "factor", "metrics", "kpi", "box plot",
+                "growth", "progression", "outlier", "anomaly",
+            ),
         }
         for intent, words in mapping.items():
             if any(word in text for word in words):
@@ -271,6 +286,82 @@ class AutonomousRuntime:
                 return "update"
 
         return "read"
+
+    @staticmethod
+    def match_analytics_capabilities(
+        goal: str,
+        profile: Any | None = None,
+    ) -> tuple[list[str], list[str]]:
+        """Autonomous tool and skill selection based on intent + data characteristics."""
+        text = goal.lower()
+        skills: list[str] = []
+        tools: list[str] = ["query_data"]
+
+        # 1. Forecasting / Prediction
+        if any(w in text for w in ("predict", "forecast", "projection", "future trend", "next year", "next month")):
+            skills.extend(["forecasting_skill", "visualization_skill"])
+            tools.extend(["time_series_analysis", "forecasting_prediction"])
+
+        # 2. Time-Series Analysis / Trend
+        elif any(w in text for w in ("trend", "over time", "changed over", "history", "progression", "growth", "yoy", "mom", "years", "months")):
+            skills.extend(["data_analysis_skill", "visualization_skill"])
+            tools.append("time_series_analysis")
+
+        # 3. Distribution / Histogram / Box Plot
+        elif any(w in text for w in ("distribution", "histogram", "spread", "variance", "percentile", "box plot", "outliers")):
+            skills.extend(["statistical_analysis_skill", "visualization_skill"])
+            tools.append("statistical_analysis")
+
+        # 4. Correlation / Factors / Relationship
+        elif any(w in text for w in ("correlation", "associated", "relationship", "factors", "correlate", "vs")):
+            skills.extend(["statistical_analysis_skill", "visualization_skill"])
+            tools.extend(["correlation_analysis", "statistical_analysis"])
+
+        # 5. Complete / Comprehensive Analysis / Dashboard
+        elif any(w in text for w in ("complete analysis", "comprehensive analysis", "deep dive", "dashboard", "full breakdown", "compensation")):
+            skills.extend(["data_analysis_skill", "statistical_analysis_skill", "dashboard_skill", "visualization_skill"])
+            tools.extend(["aggregate_data", "statistical_analysis", "anomaly_detection", "time_series_analysis"])
+
+        # 6. General Metric / Aggregation
+        else:
+            skills.append("data_analysis_skill")
+            if any(w in text for w in ("how many", "count", "total", "average", "avg", "sum", "kpi")):
+                tools.append("aggregate_data")
+            if any(w in text for w in ("show", "chart", "plot", "visualize", "graph")):
+                skills.append("visualization_skill")
+
+        # Context-aware refinement using DataProfile characteristics
+        if profile is not None:
+            if getattr(profile, "has_time_dimension", False):
+                if any(w in text for w in ("trend", "over", "change", "history")) and "time_series_analysis" not in tools:
+                    tools.append("time_series_analysis")
+            if getattr(profile, "has_multiple_measures", False):
+                if any(w in text for w in ("factor", "relation", "impact")) and "correlation_analysis" not in tools:
+                    tools.append("correlation_analysis")
+
+        # Gated Visualization Decision: decide whether chart generation is actually needed
+        from app.analytics.selector import VisualizationSelector
+        if profile is not None:
+            needs_viz = VisualizationSelector.should_visualize(goal, profile)
+        else:
+            visual_cues = (
+                "chart", "plot", "graph", "visualize", "visualization", "breakdown",
+                "trend", "distribution", "histogram", "heatmap", "funnel", "scatter",
+                "bubble", "pie", "donut", "bar", "line", "area", "map", "geo", "compare"
+            )
+            needs_viz = any(w in text for w in visual_cues)
+
+        if needs_viz:
+            skills.append("visualization_skill")
+            tools.append("chart_generation")
+        else:
+            # If not needed, prune visualization_skill from simple factual/tabular queries
+            skills = [s for s in skills if s != "visualization_skill"]
+
+        # Deduplicate while preserving order
+        unique_skills = list(dict.fromkeys(skills))
+        unique_tools = list(dict.fromkeys(tools))
+        return unique_skills, unique_tools
 
     @staticmethod
     def _infer_complexity(goal: str) -> Complexity:
@@ -453,12 +544,68 @@ def resolve_intent_with_model(
 def default_skill_registry() -> SkillRegistry:
     registry = SkillRegistry()
     for skill in (
+        # CRUD & Operational Skills
         SkillDefinition("read_records", "Read matching database records", "Use for requests to show or list records", ("query_database",)),
         SkillDefinition("create_record", "Create one database record", "Use for explicit create requests", ("insert_record",), Risk.MODERATE),
         SkillDefinition("update_records", "Update existing records", "Use for bounded updates", ("update_record",), Risk.HIGH),
         SkillDefinition("delete_records", "Delete records after approval", "Use for explicit deletion", ("delete_record",), Risk.HIGH),
         SkillDefinition("schema_analysis", "Inspect stored schema intelligence", "Use before unfamiliar database actions", ("get_schema",)),
         SkillDefinition("data_cleanup", "Safely identify cleanup candidates", "Use for duplicate or cleanup tasks", ("query_database", "delete_record"), Risk.HIGH),
+        # Analytical & Visualization Skills
+        SkillDefinition(
+            name="data_analysis_skill",
+            description="Analyze, aggregate, and group database metrics and summary indicators",
+            when_to_use="Use for aggregation, counts, sums, averages, or general metric summaries",
+            required_tools=("query_data", "aggregate_data"),
+            category="analytics",
+            supports=("aggregation", "grouping", "summary", "kpi"),
+            cost="low",
+        ),
+        SkillDefinition(
+            name="visualization_skill",
+            description="Structure and select visual encodings for analytical datasets without producing frontend code",
+            when_to_use="Use when visual representation (chart, line, bar, histogram, scatter) is requested or appropriate",
+            required_tools=("chart_spec_generator", "table_spec_generator"),
+            category="visualization",
+            supports=("chart", "table", "kpi", "distribution"),
+            cost="low",
+        ),
+        SkillDefinition(
+            name="statistical_analysis_skill",
+            description="Perform descriptive statistics, distributions, variance, quartiles, and correlation analysis",
+            when_to_use="Use for requests involving salary distributions, spreads, correlations, and relationships",
+            required_tools=("statistical_analysis", "correlation_analysis"),
+            category="analytics",
+            requires=("numeric_measure",),
+            supports=("distribution", "correlation", "variance", "histogram", "box_plot"),
+            cost="medium",
+        ),
+        SkillDefinition(
+            name="forecasting_skill",
+            description="Perform time-series analysis and future trend projections with confidence boundaries",
+            when_to_use="Use for time-series progression, future predictions, and forecast trends",
+            required_tools=("time_series_analysis", "forecasting_prediction"),
+            category="analytics",
+            requires=("temporal_dimension", "numeric_measure"),
+            supports=("forecast", "prediction", "trend"),
+            cost="medium",
+        ),
+        SkillDefinition(
+            name="dashboard_skill",
+            description="Synthesize multi-artifact analytical packages combining KPIs, charts, and anomaly insights",
+            when_to_use="Use for comprehensive, multi-perspective business and compensation analyses",
+            required_tools=("aggregate_data", "statistical_analysis", "anomaly_detection", "time_series_analysis"),
+            category="analytics",
+            cost="high",
+        ),
+        SkillDefinition(
+            name="report_generation_skill",
+            description="Compile evidence-backed analytical summaries and downloadable file exports",
+            when_to_use="Use for analytical reporting and exporting data to CSV or Excel",
+            required_tools=("export_csv", "export_excel"),
+            category="export",
+            cost="low",
+        ),
     ):
         registry.register(skill)
     return registry
@@ -467,6 +614,7 @@ def default_skill_registry() -> SkillRegistry:
 def default_tool_registry() -> ToolRegistry:
     registry = ToolRegistry()
     for tool in (
+        # CRUD Tools
         ToolDefinition("get_schema", "Retrieve stored database schema context"),
         ToolDefinition("inspect_table", "Inspect one table from database knowledge"),
         ToolDefinition("query_database", "Execute validated read SQL to show or list matching records"),
@@ -474,6 +622,87 @@ def default_tool_registry() -> ToolRegistry:
         ToolDefinition("update_record", "Execute validated update SQL", risk=Risk.HIGH),
         ToolDefinition("delete_record", "Execute approved delete SQL", risk=Risk.HIGH),
         ToolDefinition("validate_sql", "Parse and validate SQL using SQLGlot"),
+        # Analytics Tools
+        ToolDefinition(
+            name="query_data",
+            description="Execute validated SQL to retrieve the analytical dataset",
+            category="analytics",
+            cost="low",
+        ),
+        ToolDefinition(
+            name="aggregate_data",
+            description="Compute grouped sums, averages, counts, and rollups on numeric fields",
+            category="analytics",
+            requires=("numeric_measure",),
+            supports=("aggregation", "rollup", "kpi"),
+            cost="low",
+        ),
+        ToolDefinition(
+            name="statistical_analysis",
+            description="Compute statistical distribution, mean, median, IQR, quartiles, and skewness",
+            category="analytics",
+            requires=("numeric_measure",),
+            supports=("distribution", "histogram", "box_plot"),
+            cost="low",
+        ),
+        ToolDefinition(
+            name="time_series_analysis",
+            description="Compute temporal trend lines, moving averages, and period-over-period growth rates",
+            category="analytics",
+            requires=("temporal_dimension", "numeric_measure"),
+            supports=("trend", "yoy", "mom", "progression"),
+            cost="medium",
+        ),
+        ToolDefinition(
+            name="anomaly_detection",
+            description="Detect outliers and unusual values using IQR fence and z-score methods",
+            category="analytics",
+            requires=("numeric_measure",),
+            supports=("anomaly", "outlier"),
+            cost="medium",
+        ),
+        ToolDefinition(
+            name="correlation_analysis",
+            description="Calculate Pearson and Spearman correlation coefficients between numeric measures",
+            category="analytics",
+            requires=("numeric_measure",),
+            supports=("correlation", "scatter", "relationship"),
+            cost="medium",
+        ),
+        ToolDefinition(
+            name="segmentation_grouping",
+            description="Segment dataset into categorical or quantile-based cohorts",
+            category="analytics",
+            supports=("segmentation", "cohorts"),
+            cost="medium",
+        ),
+        ToolDefinition(
+            name="forecasting_prediction",
+            description="Generate time-series projections with upper/lower confidence intervals",
+            category="analytics",
+            requires=("temporal_dimension", "numeric_measure"),
+            supports=("forecast", "prediction"),
+            cost="medium",
+        ),
+        ToolDefinition(
+            name="comparison_benchmarking",
+            description="Compare metrics across groups, categories, or against reference targets",
+            category="analytics",
+            supports=("benchmark", "comparison"),
+            cost="low",
+        ),
+        ToolDefinition(
+            name="export_csv",
+            description="Export analytical dataset to CSV format",
+            category="export",
+            cost="low",
+        ),
+        ToolDefinition(
+            name="export_excel",
+            description="Export analytical dataset to Excel format",
+            category="export",
+            cost="low",
+        ),
     ):
         registry.register(tool)
     return registry

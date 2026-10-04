@@ -141,6 +141,7 @@ export const App: React.FC = () => {
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         token_usage: resp.token_usage,
         technical_details: resp.technical_details,
+        analytics_result: resp.analytics_result || resp.technical_details?.analytics_result,
         isApprovalPrompt,
       };
 
@@ -200,6 +201,7 @@ export const App: React.FC = () => {
         sender: m.role as 'user' | 'assistant',
         text: m.content,
         timestamp: formattedTime,
+        analytics_result: m.analytics_result,
       };
     });
     setMessages(rebuilt);

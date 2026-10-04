@@ -64,6 +64,7 @@ def create_interaction_routes(services: Services) -> APIRouter:
                 *,
                 response_text: str,
                 technical_details: InteractionTechnicalDetails,
+                analytics_result: dict[str, Any] | None = None,
             ) -> InteractionResponse:
                 current_tokens = tracker.get_current_usage()
                 try:
@@ -83,11 +84,14 @@ def create_interaction_routes(services: Services) -> APIRouter:
 
                 token_usage = tracker.to_interaction_token_usage(conversation_total=conv_total)
                 technical_details.token_usage = token_usage
+                if analytics_result and not technical_details.analytics_result:
+                    technical_details.analytics_result = analytics_result
                 return InteractionResponse(
                     connection_id=body.connection_id,
                     conversation_id=conversation.id,
                     user_message=body.message,
                     response=response_text,
+                    analytics_result=analytics_result,
                     token_usage=token_usage,
                     technical_details=technical_details,
                 )
@@ -413,7 +417,24 @@ def create_interaction_routes(services: Services) -> APIRouter:
                 approval_status = approval.status
 
             response = result.get("final_response", "I could not complete that request.")
-            services.conversations.complete_turn(conversation, body.message, response)
+            analytics_res = result.get("analytics_result")
+            services.conversations.complete_turn(
+                conversation, body.message, response, analytics_result=analytics_res
+            )
+
+            if analytics_res and getattr(services, "analytics_repo", None):
+                try:
+                    services.analytics_repo.create(
+                        connection_id=body.connection_id,
+                        conversation_id=conversation.id,
+                        execution_id=result.get("execution_id"),
+                        user_request=body.message,
+                        status=analytics_res.get("status", "success") if isinstance(analytics_res, dict) else "success",
+                        schema_version=analytics_res.get("version", "analytics.v1") if isinstance(analytics_res, dict) else "analytics.v1",
+                        analytics_json=json.dumps(analytics_res, default=str),
+                    )
+                except Exception:
+                    pass
 
             if result.get("has_validation_blockers"):
                 final_status = "blocked_by_safety"
@@ -432,6 +453,7 @@ def create_interaction_routes(services: Services) -> APIRouter:
             )
             return _make_response(
                 response_text=response,
+                analytics_result=analytics_res,
                 technical_details=InteractionTechnicalDetails(
                     execution_id=result.get("execution_id"),
                     sql=result.get("generated_sql"),
@@ -447,6 +469,7 @@ def create_interaction_routes(services: Services) -> APIRouter:
                     response_generation_error=result.get("response_generation_error"),
                     raw_execution_result=result.get("raw_execution_result"),
                     normalized_result=result.get("normalized_result"),
+                    analytics_result=analytics_res,
                 ),
             )
         finally:

@@ -206,6 +206,23 @@ class ConversationMessageModel(Base):
     conversation_id = Column(String(32), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True)
     role = Column(String(20), nullable=False)  # user | assistant
     content = Column(Text, nullable=False)
+    analytics_json = Column(Text, nullable=True)  # JSON-serialized AnalyticsResult payload
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class AnalyticsRecordModel(Base):
+    """A durable analytical execution record storing canonical analytics.v1 datasets and artifacts."""
+
+    __tablename__ = "analytics_records"
+
+    id = Column(String(32), primary_key=True, default=_new_id)
+    connection_id = Column(String(32), ForeignKey("connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    conversation_id = Column(String(32), ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True)
+    execution_id = Column(String(32), nullable=True)
+    user_request = Column(Text, nullable=False)
+    status = Column(String(20), nullable=False, default="success")  # success | partial | fallback | error
+    schema_version = Column(String(20), nullable=False, default="analytics.v1")
+    analytics_json = Column(Text, nullable=False)  # Canonical analytics.v1 JSON payload
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
 
@@ -240,7 +257,7 @@ def init_db(db_path: str) -> sessionmaker[Session]:
     )
     Base.metadata.create_all(engine)
 
-    # Ensure existing sqlite databases have the newly added token usage columns
+    # Ensure existing sqlite databases have columns added in newer schema revisions
     with engine.connect() as conn:
         try:
             result = conn.exec_driver_sql("PRAGMA table_info(conversations)")
@@ -251,6 +268,12 @@ def init_db(db_path: str) -> sessionmaker[Session]:
                 conn.exec_driver_sql("ALTER TABLE conversations ADD COLUMN total_output_tokens INTEGER NOT NULL DEFAULT 0")
             if "total_tokens" not in existing_cols:
                 conn.exec_driver_sql("ALTER TABLE conversations ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0")
+
+            msg_res = conn.exec_driver_sql("PRAGMA table_info(conversation_messages)")
+            msg_cols = {row[1] for row in msg_res.fetchall()}
+            if "analytics_json" not in msg_cols:
+                conn.exec_driver_sql("ALTER TABLE conversation_messages ADD COLUMN analytics_json TEXT")
+
             conn.commit()
         except Exception:
             pass

@@ -34,6 +34,7 @@ from app.schema.retrieval import SchemaRetriever
 from app.secrets import CredentialStore
 from app.storage.models import init_db
 from app.storage.repositories import (
+    AnalyticsRepository,
     ApprovalRepository,
     ConnectionRepository,
     ConversationRepository,
@@ -68,6 +69,7 @@ class Services:
     safety_capability: ReadAndValidateCapability
     # Active connectors keyed by connection_id
     _connectors: dict[str, DatabaseConnector]
+    analytics_repo: AnalyticsRepository | None = None
 
     def get_connector(self, connection_id: str) -> DatabaseConnector | None:
         return self._connectors.get(connection_id)
@@ -151,6 +153,7 @@ def create_services(settings: Settings) -> Services:
     knowledge_repo = DatabaseKnowledgeRepository(session_factory)
     conversation_repo = ConversationRepository(session_factory)
     approval_repo = ApprovalRepository(session_factory)
+    analytics_repo = AnalyticsRepository(session_factory)
 
     # 2. Multi-Model LLM Configuration
     # Primary model (LLM_MODEL): SQL generation, response generation, higher tasks
@@ -241,4 +244,5 @@ def create_services(settings: Settings) -> Services:
         approvals=approval_repo,
         safety_capability=safety_capability,
         _connectors={},
+        analytics_repo=analytics_repo,
     )
