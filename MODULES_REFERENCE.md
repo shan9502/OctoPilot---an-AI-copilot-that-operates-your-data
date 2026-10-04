@@ -14,7 +14,13 @@ Comprehensive architectural guide and API/function reference for the **CRUD Auto
    - [Autonomous Runtime & Registry (`app/agent/runtime.py`)](#appagentruntimepy)
    - [Agent Observer & Flow Logger (`app/agent/observer.py`)](#appagentobserverpy)
    - [Prompts (`app/agent/prompts.py`)](#appagentpromptspy)
-3. [Tools & Capabilities Subsystem](#3-tools--capabilities-subsystem)
+3. [Autonomous Analytics & Visualization Subsystem (`app/analytics/`)](#3-autonomous-analytics--visualization-subsystem)
+   - [Canonical Analytics Schemas (`app/analytics/schemas.py`)](#appanalyticsschemaspy)
+   - [Semantic Data Profiler (`app/analytics/profiler.py`)](#appanalyticsprofilerpy)
+   - [Deterministic Analytics Engine (`app/analytics/engine.py`)](#appanalyticsenginepy)
+   - [Intelligent Visualization Selector (`app/analytics/selector.py`)](#appanalyticsselectorpy)
+   - [Analytics Contract Validator (`app/analytics/validator.py`)](#appanalyticsvalidatorpy)
+4. [Tools & Capabilities Subsystem](#4-tools--capabilities-subsystem)
    - [Registered Tools (`app/agent/runtime.py`)](#registered-agent-tools)
    - [Result Normalization Layer (`app/connectors/normalization.py`)](#appconnectorsnormalizationpy)
    - [Comparison Semantics Layer (`app/capabilities/comparison.py`)](#appcapabilitiescomparisonpy)
@@ -22,45 +28,47 @@ Comprehensive architectural guide and API/function reference for the **CRUD Auto
    - [Database Capability (`app/capabilities/database.py`)](#appcapabilitiesdatabasepy)
    - [Schema Capability (`app/capabilities/schema.py`)](#appcapabilitiesschemapy)
    - [Database Connectors (`app/connectors/base.py`, `app/connectors/sql/postgresql.py`)](#database-connectors)
-4. [Guardrails, Safety & Policy Subsystem](#4-guardrails-safety--policy-subsystem)
+5. [Guardrails, Safety & Policy Subsystem](#5-guardrails-safety--policy-subsystem)
    - [Mandatory Read-Validate-Confirm-Execute Workflow](#mandatory-read--validate--confirm--execute-workflow)
    - [Policy Engine (`app/agent/runtime.py`)](#policy-engine)
    - [SQLGlot Query Validator (`app/execution/validator.py`)](#appexecutionvalidatorpy)
    - [Credential Security Store (`app/secrets.py`)](#appsecretspy)
    - [Error Hierarchy (`app/exceptions.py`)](#appexceptionspy)
-5. [Evaluation, Testing & Verification Subsystem](#5-evaluation-testing--verification-subsystem)
+6. [Evaluation, Testing & Verification Subsystem](#6-evaluation-testing--verification-subsystem)
    - [Active Test & Eval Suite (`tests/`)](#active-test--eval-suite)
    - [Runtime Verification Mechanisms](#runtime-verification-mechanisms)
    - [Evaluation Benchmark Plan](#evaluation-benchmark-plan)
-6. [Knowledge & Database Intelligence Subsystem](#6-knowledge--database-intelligence-subsystem)
+7. [Knowledge & Database Intelligence Subsystem](#7-knowledge--database-intelligence-subsystem)
    - [Business Understanding & Domain Semantics (`app/knowledge/business_semantics.py`)](#appknowledgebusiness_semanticspy)
    - [Database Knowledge Service (`app/knowledge/service.py`)](#appknowledgeservicepy)
    - [Database Sync Service (`app/knowledge/sync.py`)](#appknowledgesyncpy)
    - [Schema Discovery Engine (`app/schema/discovery/engine.py`)](#appschemadiscoveryenginepy)
    - [Canonical Schema Models (`app/schema/models.py`)](#appschemamodelspy)
    - [Schema Formatting & Retrieval (`app/schema/formatter.py`, `app/schema/retrieval.py`)](#schema-formatting--retrieval)
-7. [Storage, Conversation & Persistence Subsystem](#7-storage-conversation--persistence-subsystem)
+8. [Storage, Conversation & Persistence Subsystem](#8-storage-conversation--persistence-subsystem)
    - [Conversation Continuity & Decisions (`app/conversation.py`)](#appconversationpy)
    - [SQLite Models (`app/storage/models.py`)](#appstoragemodelspy)
    - [Repositories (`app/storage/repositories.py`)](#appstoragerepositoriespy)
-8. [LLM Provider Subsystem](#8-llm-provider-subsystem)
+9. [LLM Provider Subsystem](#9-llm-provider-subsystem)
    - [Abstract Provider (`app/llm/base.py`)](#appllmbasepy)
    - [Gemini Provider (`app/llm/gemini.py`)](#appllmgeminipy)
    - [Groq Provider (`app/llm/groq.py`)](#appllmgroqpy)
    - [Token Usage Tracking (`app/llm/tracker.py`)](#appllmtrackerpy)
-9. [Application & API Orchestration](#9-application--api-orchestration)
-   - [FastAPI Main Application (`app/main.py`)](#appmainpy)
-   - [Structured Logging (`app/logging.py`)](#apploggingpy)
-   - [Service Container (`app/services.py`)](#appservicespy)
-   - [Configuration (`app/config.py`)](#appconfigpy)
-   - [API Routes & Schemas (`app/api/`)](#api-routes--schemas)
-10. [Frontend Subsystem (React, Vite & TypeScript)](#10-frontend-subsystem)
-    - [Frontend Architecture & Design System (`frontend/`)](#frontend-architecture--design-system)
+10. [Application & API Orchestration](#10-application--api-orchestration)
+    - [FastAPI Main Application (`app/main.py`)](#appmainpy)
+    - [Structured Logging (`app/logging.py`)](#apploggingpy)
+    - [Service Container (`app/services.py`)](#appservicespy)
+    - [Configuration (`app/config.py`)](#appconfigpy)
+    - [API Routes & Schemas (`app/api/`)](#api-routes--schemas)
+11. [Frontend Subsystem (React, Vite & TypeScript)](#11-frontend-subsystem)
+    - [Frontend Architecture & Design System](#frontend-architecture--design-system)
     - [Application Coordinator (`frontend/src/App.tsx`)](#application-coordinator-frontendsrcapptsx)
     - [API Client Layer (`frontend/src/api.ts`)](#api-client-layer-frontendsrcapits)
-    - [TypeScript Domain Contracts (`frontend/src/types.ts`)](#typescript-domain-contracts-frontendsrctypests)
-    - [Component Ecosystem (`frontend/src/components/`)](#component-ecosystem)
-11. [Summary Index Table](#11-summary-index-table)
+    - [TypeScript Domain Contracts (`frontend/src/types.ts` & `frontend/src/types/analytics.ts`)](#typescript-domain-contracts-frontendsrctypests--frontendsrctypesanalyticsts)
+    - [Component Ecosystem (`frontend/src/components/`)](#component-ecosystem-frontendsrccomponents)
+    - [Analytics & Visualization UI Ecosystem (`frontend/src/components/analytics/`)](#analytics--visualization-ui-ecosystem-frontendsrccomponentsanalytics)
+    - [Analytics Styling & Utility Foundations (`frontend/src/utils/`)](#analytics-styling--utility-foundations-frontendsrcutils)
+12. [Summary Index Table](#12-summary-index-table)
 
 ---
 
@@ -133,10 +141,11 @@ flowchart TD
 
 ### Core Design Boundaries
 1. **World 1 (Target Database)**: Holds authoritative application business data. It is never queried for exploratory rediscovery during chat requests.
-2. **World 2 (Local Platform SQLite Store)**: `data/platform.db` holds schema versions, relational graphs, entity projections, sync logs, conversations, approvals, and separate non-authoritative AI inferences.
+2. **World 2 (Local Platform SQLite Store)**: `data/platform.db` holds schema versions, relational graphs, entity projections, sync logs, conversations, approvals, analytical artifacts, and separate non-authoritative AI inferences.
 3. **Connector Normalization Boundary**: Raw database driver types (`date`, `datetime`, `Decimal`, `UUID`, `bytes`) are systematically transformed into standard JSON-safe and LLM-safe primitives at the connector exit boundary. Successful SQL executions are isolated from downstream persistence so audit logging issues never mask database query success.
 4. **Credential Boundary**: Passwords are never written to SQLite; they are persisted in the OS credential manager via `keyring` and ephemerally injected only when opening database connections.
 5. **Safety & Policy Gating**: Destructive queries (`DELETE`, multi-row `UPDATE`) and all DDL operations are intercepted by deterministic rules before hitting target databases, requiring mandatory pre-read validation and user confirmation.
+6. **Autonomous Analytics & Evidence-Driven Visualizations**: When database queries yield tabular datasets with more than one record (`rowCount > 1`), the system executes a deterministic profiling, aggregation, and visual selection pipeline (`app/analytics/`) producing verifiable charts, KPIs, forecasts, and evidence-backed insights. Single records and simple lookups strictly suppress analytical views to eliminate UI clutter.
 
 ---
 
@@ -149,7 +158,7 @@ Wires the workflow graph into a LangGraph `StateGraph`.
 
 - **`build_agent_graph(nodes: AgentNodes) -> StateGraph`**
   - Constructs the directed graph of agent execution nodes and conditional edges.
-  - Nodes: `get_schema`, `understand_intent`, `generate_sql`, `validate_sql`, `read_and_validate`, `execute_sql`, `respond`, `handle_error`, `handle_clarification`, `handle_approval`, `handle_validation_findings`.
+  - Nodes: `get_schema`, `understand_intent`, `generate_sql`, `validate_sql`, `read_and_validate`, `execute_sql`, `process_analytics`, `respond`, `handle_error`, `handle_clarification`, `handle_approval`, `handle_validation_findings`.
   - Entry point: `get_schema`.
 - **`compile_agent_graph(nodes: AgentNodes) -> CompiledStateGraph`**
   - Invokes `build_agent_graph(nodes).compile()`, producing an executable graph runner.
@@ -162,9 +171,10 @@ Wires the workflow graph into a LangGraph `StateGraph`.
     - If `has_validation_blockers` is `True` (e.g. `CONFIRMED_OVERLAP`, zero records found, foreign key blockers): routes to `handle_validation_findings → END`. Zero execution occurs.
     - If `requires_confirmation` is `True` or `overlap_status == "UNKNOWN"` or modifying operation: routes to `handle_approval → END`. Zero execution occurs on the initial turn; prompts user for explicit confirmation.
     - Otherwise (safe, non-modifying): routes to `execute_sql`.
+  - `_route_after_execution(state: AgentState) -> str`: Routes successful queries to `process_analytics` for semantic data profiling and analytical visualization selection before concluding at `respond`.
 
 ### `app/agent/nodes.py`
-Contains the stateful node implementation class and verified result formatters.
+Contains the stateful node implementation class, analytics processor, and verified result formatters.
 
 - **Helper Function `format_verified_result(columns, rows, rows_affected=0, intent="") -> str`**
   - Renders verified database results cleanly when LLM response generation fails or when returning deterministic verification results.
@@ -187,9 +197,20 @@ Contains the stateful node implementation class and verified result formatters.
     - Updates state with `execution_result`, `raw_execution_result`, and `normalized_result`.
     - Preserves `tool_error` separately if execution fails.
     - Runs post-execution safety verification when `safety_report` exists.
+  - **`process_analytics(state: AgentState) -> dict[str, Any]`**:
+    - **Single Record & Single Row Suppression**: If `not rows or len(rows) <= 1`, suppresses analytical views completely by returning `analytics_result: None`. Single-record lookups (such as employee profiles) and scalar results are delivered via natural language response without distracting KPI widgets or separate analytical containers.
+    - **Autonomous Multi-Row Analytics**: For multi-record datasets (`len(rows) > 1`), matches capabilities and produces validated canonical artifacts:
+      - Descriptive stats, median KPIs, and histograms (`statistical_analysis_skill`).
+      - Holt-Winters time-series projections with 95% confidence intervals and estimation notes (`forecasting_skill`).
+      - Time-series trends and percentage deltas (`time_series_analysis`).
+      - Scatter plots and Pearson correlation strength (`correlation_analysis`).
+      - Executive KPI summaries and anomaly outlier cards (`dashboard_skill`).
+      - Intelligent visual selection via `VisualizationSelector` (Funnels, Geo Maps, Combo Charts, Heatmaps, Donut Charts, Horizontal Bars).
+    - Returns `analytics_result: None` if no multi-row artifacts or insights are generated.
+    - Enforces schema sanity, finite bounds, and provenance linkage via `AnalyticsValidator`.
   - **`generate_response(state: AgentState) -> dict[str, Any]`**:
-    - Synthesizes execution output into a natural, human, conversational response without robotic section headers.
-    - If LLM response generation encounters an error or timeout on a successful query, it returns the verified database results directly via `format_verified_result` and records `llm_error` and `response_generation_error` separately.
+    - Synthesizes execution output and verified analytics context (KPIs, evidence insights, forecast estimation disclaimers) into a natural, conversational response without robotic section headers.
+    - **Evidence & Analytics Fallback**: If LLM response generation encounters an error or timeout on a successful query, it returns verified analytics findings and formatted database records directly via `format_verified_result`, recording `llm_error` and `response_generation_error` separately.
   - **`handle_error(state: AgentState) -> dict[str, Any]`**: Formats system or query execution errors into a clean user response, preserving `tool_error`.
   - **`handle_clarification(state: AgentState) -> dict[str, Any]`**: Prompts user to clarify ambiguous business requests before generating any SQL.
   - **`handle_approval(state: AgentState) -> dict[str, Any]`**: Halts execution for safety-gated or destructive queries, returning proposed SQL and confirmation reason for human review.
@@ -204,7 +225,7 @@ Defines the state envelope passed through LangGraph nodes.
   - **Knowledge Context**: `schema_context`, `context`, `available_capabilities`, `selected_skills`, `selected_tools`, `memory`
   - **Plan & Execution**: `plan`, `current_step`, `actions`, `observations`, `approval`
   - **SQL & Safety**: `generated_sql`, `sql_explanation`, `tables_used`, `validation_valid`, `validation_errors`, `validation_warnings`, `requires_confirmation`, `confirmation_reason`, `safety_report`, `has_validation_blockers`
-  - **Execution & Normalization**: `execution_result`, `raw_execution_result`, `normalized_result`, `execution_id`, `verification_result`
+  - **Execution & Normalization**: `execution_result`, `raw_execution_result`, `normalized_result`, `execution_id`, `verification_result`, `analytics_result`, `data_profile`
   - **Response & Communication**: `final_response`, `final_answer`, `response_generation_error`
   - **Errors & Control**: `error`, `tool_error`, `llm_error`, `retry_count`, `repair_attempt`, `max_repair_attempts`, `replan_count`, `tool_calls`
 
@@ -226,9 +247,9 @@ Provides deterministic, LLM-independent goal assessment, complexity estimation, 
   - `SkillRegistry` / `ToolRegistry`: Keyword-based capability retrieval registry for matching skills and tools to goals.
   - `PolicyEngine`: Assesses risk deterministically (blocks DDL as `CRITICAL`, routes `DELETE` to approval).
   - `AgentRouter`: Maps `(Complexity, Risk, ApprovalRequired)` into runtime `Route`.
-  - `AutonomousRuntime`: Main entry for goal evaluation (`assess(goal)`) and local context packaging (`build_context(connection_id, goal)`).
-  - `default_skill_registry() -> SkillRegistry`: Pre-populates default skills (`read_records`, `create_record`, `update_records`, `delete_records`, `schema_analysis`, `data_cleanup`).
-  - `default_tool_registry() -> ToolRegistry`: Pre-populates default tools (`get_schema`, `inspect_table`, `query_database`, `insert_record`, `update_record`, `delete_record`, `validate_sql`).
+  - `AutonomousRuntime`: Main entry for goal evaluation (`assess(goal)`), local context packaging (`build_context(connection_id, goal)`), and autonomous analytics capability matching (`match_analytics_capabilities(goal, profile)`).
+  - `default_skill_registry() -> SkillRegistry`: Pre-populates default skills (`read_records`, `create_record`, `update_records`, `delete_records`, `schema_analysis`, `data_cleanup`, `data_analysis_skill`, `statistical_analysis_skill`, `forecasting_skill`, `dashboard_skill`, `visualization_skill`).
+  - `default_tool_registry() -> ToolRegistry`: Pre-populates default tools (`get_schema`, `inspect_table`, `query_database`, `insert_record`, `update_record`, `delete_record`, `validate_sql`, `query_data`, `aggregate_data`, `statistical_analysis`, `time_series_analysis`, `anomaly_detection`, `correlation_analysis`, `forecasting_prediction`, `chart_generation`).
 
 ### `app/agent/observer.py`
 Concise, structured lifecycle observer and terminal logger for real-time monitoring of the agent flow.
@@ -279,7 +300,84 @@ Centralized LLM prompt templates:
 
 ---
 
-## 3. Tools & Capabilities Subsystem
+## 3. Autonomous Analytics & Visualization Subsystem
+
+Located in `app/analytics/`. Engineered to provide dynamic, evidence-driven analytical modeling and loosely coupled visualization contracts without creating rigid, hard-coded agent workflows for each individual chart type.
+
+### `app/analytics/schemas.py`
+Defines the canonical `analytics.v1` visualization and analysis contracts:
+- **Enums**:
+  - `AnalyticsStatus`: `SUCCESS`, `PARTIAL`, `ERROR`, `NO_DATA`.
+  - `ChartType`: Standard visualization types: `BAR`, `HORIZONTAL_BAR`, `LINE`, `STEPPED_LINE`, `AREA`, `STACKED_AREA`, `PIE`, `DONUT`, `SCATTER`, `BUBBLE`, `HISTOGRAM`, `HEATMAP`, `FUNNEL`, `COMBO`, `TIME_SERIES`, `GEO_MAP`.
+  - `EncodingDataType`: `QUANTITATIVE`, `TEMPORAL`, `NOMINAL`, `ORDINAL`, `GEO`.
+  - `InsightSeverity`: `POSITIVE`, `WARNING`, `CRITICAL`, `INFO`.
+- **Artifact Specifications**:
+  - `KPIArtifact`: Executive metric card (`title`, `value`, `unit`, `target`, `delta: KPIDelta`).
+  - `ChartArtifact`: Full visualization contract (`title`, `chart_type`, `dimensions`, `measures`, `x_axis`, `y_axis`, `y2_axis`, `series: list[SeriesSpec]`, `data`, `formatting: FormattingSpec`, `interactions: InteractionSpec`, `provenance: ProvenanceSpec`, `insights`).
+  - `ForecastArtifact`: Predictive projection (`horizon`, `confidence_level`, `model_method`, `series: list[DataPoint]`, `training_period`, `is_estimate = True`).
+  - `AnomalyArtifact`: Outlier detection (`measure`, `anomaly_count`, `anomalous_points: list[AnomalyPoint]`).
+  - `TableArtifact`: Formatted tabular breakdown with conditional formatting (`columns`, `rows`, `conditional_formats: list[ConditionalFormatRule]`).
+- **Traceable Insight Evidence**:
+  - `InsightPayload`: Plain-language executive findings (`text`, `severity`, `confidence`, `evidence: InsightEvidence`).
+  - `InsightEvidence`: Strict mathematical provenance linking assertions to source columns, dimensions, aggregated values, and underlying sample size.
+- **Root Envelope**:
+  - `AnalyticsResult`: Standardized exchange model (`schema_version = "analytics.v1"`, `status`, `dataset: DatasetPayload`, `artifacts`, `insights`, `metadata: AnalyticsMetadata`). Includes `.to_sanitized_dict()` producing clean, JSON-serializable payloads.
+
+### `app/analytics/profiler.py`
+Semantic inference engine deriving dimensional structures from raw query records:
+- **Class `DataProfile`**:
+  - Properties: `columns`, `row_count`, `dtypes`, `measures`, `temporal_dimensions`, `categorical_dimensions`, `cardinality`, `null_ratios`, `has_time_dimension`, `has_numeric_measure`, `has_multiple_measures`, `is_single_metric`.
+- **Class `DataProfiler`**:
+  - `profile(columns, rows) -> DataProfile`: Inspects row data types and semantic patterns (e.g., date formats, timestamps, currency tokens, unique counts) to classify numeric measures vs nominal categories vs temporal axes.
+
+### `app/analytics/engine.py`
+Deterministic computational engine calculating statistical metrics, forecasts, and evidence:
+- **Class `AnalyticsEngine`**:
+  - `compute_descriptive_stats(rows, measure) -> dict`: Computes count, sum, mean, median, min, max, std_dev, variance, Q1, Q3, IQR, and generates dynamic histogram bins.
+  - `compute_time_series_trend(rows, time_col, measure_col) -> dict`: Calculates first/last period values, absolute delta, percentage change, and trend direction (`up`, `down`, `flat`).
+  - `forecast_time_series(rows, time_col, measure_col, horizon=2, confidence_level=0.95) -> list[DataPoint]`: Implements Holt-Winters linear trend forecasting with 95% confidence intervals, returning chronological points tagged as `historical` or `predicted`.
+  - `detect_anomalies(rows, measure_col, z_threshold=2.5) -> list[dict]`: Detects statistical outliers using combined Z-score and interquartile range (IQR) fences with diagnostic rationale.
+  - `compute_correlation(rows, col_x, col_y) -> dict`: Computes Pearson correlation coefficient (`r`), sample size, and strength descriptor (`strong`, `moderate`, `weak`).
+  - `aggregate_dataset(rows, cat_col, measure_col, method="sum") -> tuple[list[dict], dict[str, list[dict]]]`: Deterministically groups records by dimension, preserving underlying row mappings for drill-down inspection.
+  - `extract_evidence(metric, rows, dimension=None) -> InsightEvidence`: Constructs traceable mathematical proof tied to verified database records.
+
+### `app/analytics/selector.py`
+Intelligent visualization selection engine constructing complete, loosely coupled visualization specifications:
+- **Class `VisualizationSelector`**:
+  - `should_visualize(goal, profile) -> bool`: Deterministic gating logic determining whether visual charts are warranted or if concise text is superior.
+  - `select_visualization(goal, profile, rows) -> ChartArtifact | TableArtifact | None`:
+    - **Single-Record Suppression**: Immediately returns `None` when `len(rows) <= 1`.
+    - Automatically chooses optimal visual structures based on data characteristics and inquiry intent:
+      - Funnel charts for pipeline stages (`stage`, `step`, `funnel`).
+      - Geo Map visualizations for location entities (`country`, `state`, `region`).
+      - Heatmaps for multi-dimensional category grids.
+      - Dual-axis Combo charts for comparing heterogeneous measures (e.g. headcount vs payroll cost).
+      - Bubble charts for 3-metric distributions.
+      - Time Series with brush and zoom interactions for dense temporal sequences (> 12 periods).
+      - Horizontal Bar charts for long category labels.
+      - Donut charts for small category compositions (<= 6 slices).
+      - Grouped Bar and Area charts for category vs metric comparisons.
+    - **Curated Executive Color Themes (`_infer_color_theme`)**:
+      - `royal_violet`: Predictive, AI, forecasts, projections, trends.
+      - `emerald_growth`: Revenue, profits, margins, positive financial metrics.
+      - `amber_executive`: Cost, expenses, risks, defects, churn.
+      - `oceanic_cyan`: Operations, geography, traffic, sessions, nodes.
+      - `slate_steel`: Distributions, histograms, benchmarks, scatter plots.
+      - `corporate_indigo`: Default executive palette.
+    - **Full-Precision Execution**: Calculations occur at full precision before presentation formatting.
+
+### `app/analytics/validator.py`
+Strict schema enforcement, sanity bounds, and provenance verification:
+- **Class `AnalyticsValidator`**:
+  - `validate_and_sanitize(result: AnalyticsResult) -> ValidationOutcome`:
+    - Verifies canonical schema compliance against `analytics.v1`.
+    - Enforces finite numbers (converts `NaN`, `Inf`, `-Inf` to safe nulls).
+    - Verifies non-empty artifacts and valid forecast horizon parameters.
+    - Strips unsupported visual properties defensively without failing valid pipeline runs.
+
+---
+
+## 4. Tools & Capabilities Subsystem
 
 ### Registered Agent Tools
 The agent accesses database capabilities through tools defined in `app/agent/runtime.py`:
@@ -442,7 +540,7 @@ Located in `app/connectors/`.
 
 ---
 
-## 4. Guardrails, Safety & Policy Subsystem
+## 5. Guardrails, Safety & Policy Subsystem
 
 The architecture implements defense-in-depth safety layers to guarantee that generated SQL cannot harm target databases.
 
@@ -548,23 +646,34 @@ Standardized exception hierarchy preventing uncaught runtime crashes.
 
 ---
 
-## 5. Evaluation, Testing & Verification Subsystem
+## 6. Evaluation, Testing & Verification Subsystem
 
 ### Active Test & Eval Suite
-The project maintains a 100% passing test suite (**122 passed across 16 test suites**) in `tests/` verifying agent capabilities, guardrails, normalization, token tracking, and safety workflows:
+The project maintains a 100% passing test suite (**218 passed across 28 test suites**) in `tests/` verifying agent capabilities, guardrails, normalization, token tracking, safety workflows, and autonomous analytics:
 
 | Test File | Tests | Focus & Scenarios Evaluated |
 |---|---|---|
+| `tests/test_analytics_schemas.py` | 7 | Evaluates canonical `analytics.v1` schemas: serialization, KPIArtifact, ChartArtifact, ForecastArtifact, TableArtifact, AnomalyArtifact, and InsightEvidence. |
+| `tests/test_analytics_profiler_and_selection.py` | 4 | Evaluates semantic data profiling: temporal/numeric inference, single metric detection, and autonomous capability matching. |
+| `tests/test_analytics_engine.py` | 7 | Evaluates deterministic algorithms: descriptive stats, histograms, time series trend calculation, Holt-Winters forecasting, Z-score/IQR anomaly detection, and Pearson correlation. |
+| `tests/test_analytics_selector.py` | 9 | Evaluates visualization selection: gating logic, funnels, geo maps, heatmaps, combo charts, bubble charts, brush/zoom dense time series, donut charts, and horizontal bars. |
+| `tests/test_analytics_validator.py` | 4 | Evaluates strict canonical contract validation: finite bounds checks (NaN/Inf sanitization), positive horizon enforcement, and safe fallback. |
+| `tests/test_analytics_color_themes.py` | 8 | Evaluates executive color theme inference across 6 curated palettes (Royal Violet, Emerald Growth, Amber Executive, Oceanic Cyan, Slate Steel, Corporate Indigo). |
+| `tests/test_analytics_provenance.py` | 6 | Evaluates mathematical provenance tracking: deterministic aggregation methods, traceable evidence extraction, and underlying record group breakdown. |
+| `tests/test_analytics_end_to_end.py` | 10 | Evaluates canonical end-to-end analytical scenarios: single-record/single-row analytics suppression, salary distribution histograms, 10-year salary trends, correlation analysis, predictive forecasting, complete compensation dashboard, graceful table degradation, multi-row database persistence, generic visualization selector pipeline, and intent-gated visual generation. |
+| `tests/test_comparison_semantics.py` | 11 | Evaluates cross-dialect comparison compilation across PostgreSQL, MySQL, SQLite, T-SQL, and Oracle, case/accent insensitivity, and primary key bypass. |
+| `tests/test_cte_overlap_tristate.py` | 17 | Evaluates AST boolean satisfiability, DNF disjuncts, literal sets, dynamic intersection pre-read, and tri-state overlap gating (`NONE`, `PROVABLY_DISJOINT`, `CONFIRMED_OVERLAP`, `UNKNOWN`). |
+| `tests/test_e2e_overlap_approval.py` | 9 | Evaluates end-to-end multi-branch CTE mutation safety, human-in-the-loop approval gating, and state-based execution verification. |
 | `tests/test_result_normalization.py` | 12 | Verifies result normalization across DATE, TIMESTAMP, TIMESTAMPTZ, NUMERIC/DECIMAL, UUID, BYTES, and NULL; multi-record employment history; execution success isolation from repo logging; error separation (`tool_error` vs `llm_error`); verified result markdown fallback on LLM failure. |
 | `tests/test_validator.py` | 22 | Evaluates SQL safety guardrails: valid SELECT/INSERT/UPDATE/DELETE, unconstrained UPDATE/DELETE without WHERE, unknown tables, multiple statements, DDL blocking (DROP), JOIN table extraction, pre-parse rejection of procedural PL/pgSQL `DO $$` blocks, non-CRUD/command rejection, CTE alias filtering, static CTE identical-target rejection, and approval mode. |
 | `tests/test_validation_repair.py` | 4 | Evaluates bounded SQL validation repair loop: repair attempt prompt feedback injection, procedural `DO $$` repair to declarative CTE execution, bounded retry termination (`max_repair_attempts=2`), structured `[REPAIR]` logging, and cross-turn/session state isolation. |
-| `tests/test_safety_workflow.py` | 20 | Evaluates mandatory Read Before Write, child dependency detection, blocking cascade risks, single-turn approval execution, state-based UPDATE verification, multi-table CTE INSERT/UPDATE state verification, live driver rowcount truncation aggregation, partial failure detection, same-table multi-branch CTE collision resolution, UPDATE with FROM/JOIN preservation, INSERT SELECT table-scan safeguards, dynamic CTE intersection overlap detection/rejection, disjoint CTE approval gating, and end-to-end graph blockers. |
+| `tests/test_safety_workflow.py` | 22 | Evaluates mandatory Read Before Write, child dependency detection, blocking cascade risks, single-turn approval execution, state-based UPDATE verification, multi-table CTE INSERT/UPDATE state verification, live driver rowcount truncation aggregation, partial failure detection, same-table multi-branch CTE collision resolution, UPDATE with FROM/JOIN preservation, INSERT SELECT table-scan safeguards, dynamic CTE intersection overlap detection/rejection, disjoint CTE approval gating, and end-to-end graph blockers. |
 | `tests/test_token_usage.py` | 5 | Evaluates token tracking across individual model calls, single-turn interactions, and cumulative conversation storage in SQLite. |
 | `tests/test_business_context.py` | 5 | Evaluates business semantics extraction: domain classification (workforce, ecommerce), business entity mapping, KPI inference, and dynamic quick prompts. |
 | `tests/test_observability.py` | 6 | Evaluates `AgentObserver`: structured terminal output, trace correlation, tool logging, raw execution logging, and OpenTelemetry record formatting. |
 | `tests/test_autonomous_interaction_flow.py` | 3 | Evaluates end-to-end conversation flow, natural language synthesis, and approval resolution. |
 | `tests/test_autonomous_runtime.py` | 5 | Tests deterministic goal assessment, route selection (`DELETE` → `APPROVAL`, simple read → `DIRECT`), capability context selection without discovery, and policy enforcement. |
-| `tests/test_conversations.py` | 8 | Evaluates conversation persistence, chronological message ordering, natural confirmation parsing, recent dialogue formatting, conversation-aware intent/tool selection, anaphora/entity continuation resolution, and unified runtime/graph intent agreement. |
+| `tests/test_conversations.py` | 10 | Evaluates conversation persistence, chronological message ordering, analytics_json round-trip restoration, natural confirmation parsing, recent dialogue formatting, conversation-aware intent/tool selection, anaphora/entity continuation resolution, and unified runtime/graph intent agreement. |
 | `tests/test_llm.py` | 10 | Evaluates vendor-neutral LLM providers, multi-model settings resolution (DECISION_MODEL, LLM_MODEL, SMALLER_LLM_MODEL), role-based ModelRegistry mappings, services multi-model creation, and node model delegation. |
 | `tests/test_postgres_connection.py` | 1 | Tests PostgreSQL connector initialization and statement timeout handling. |
 | `tests/test_schema_models.py` | 4 | Evaluates canonical schema models: defaults, field normalization, entity structures, and full schema serialization. |
@@ -586,7 +695,7 @@ As documented in `implementation_plan.md` (Phase 19), the next phase includes an
 
 ---
 
-## 6. Knowledge & Database Intelligence Subsystem
+## 7. Knowledge & Database Intelligence Subsystem
 
 Located in `app/knowledge/` and `app/schema/`.
 
@@ -649,12 +758,12 @@ Pydantic canonical models decoupling engine-specific details:
 
 ---
 
-## 7. Storage, Conversation & Persistence Subsystem
+## 8. Storage, Conversation & Persistence Subsystem
 
 Located in `app/storage/` and `app/conversation.py`.
 
 ### `app/conversation.py`
-Manages conversation continuity, durable context summarization, and human approval parsing.
+Manages conversation continuity, durable context summarization, analytical state persistence, and human approval parsing.
 
 - **Class `ConversationService`**:
   - `begin(connection_id: str, conversation_id: str | None) -> ConversationModel`: Retrieves existing connection-scoped conversation or creates a new one.
@@ -662,7 +771,7 @@ Manages conversation continuity, durable context summarization, and human approv
   - `get_recent_history(conversation_id: str, exclude_last: bool = True, max_messages: int = 6) -> list[dict[str, str]]`: Retrieves chronological recent dialogue turns.
   - `format_recent_dialogue(conversation_id: str, exclude_last: bool = True, max_messages: int = 6) -> str`: Formats previous turns (`User: ...`, `Assistant: ...`) for prompt injection.
   - `build_context_string(summary: str | None, dialogue: str) -> str`: Combines high-level summary and recent dialogue into coherent multi-turn context.
-  - `complete_turn(conversation: ConversationModel, user_message: str, assistant_response: str) -> str`: Appends assistant message, updates in-memory and persisted summary via LLM (`SUMMARY_PROMPT`), and records token usage.
+  - `complete_turn(conversation: ConversationModel, user_message: str, assistant_response: str, analytics_result: dict[str, Any] | None = None) -> str`: Appends assistant message, serializes `analytics_result` as JSON into `MessageModel.analytics_json`, updates in-memory and persisted summary via LLM (`SUMMARY_PROMPT`), and records token usage.
   - `confirmation_decision(message: str) -> str | None`: Recognizes affirmative ("yes", "confirm", "proceed", "sure") and negative ("no", "cancel", "stop", "abort") confirmation phrasing.
 
 ### `app/storage/models.py`
@@ -676,8 +785,9 @@ SQLAlchemy ORM models for SQLite (`platform.db`):
 - `DatabaseRelationshipModel`: Foreign key graph edges for join exploration.
 - `DatabaseInferenceModel`: AI-derived semantic tags and heuristics (strictly separated from facts).
 - `ConversationModel`: Multi-turn conversation sessions with cumulative token metrics (`total_input_tokens`, `total_output_tokens`, `total_tokens`) and summary.
-- `MessageModel`: Chronological messages (`user` or `assistant`).
+- `MessageModel`: Chronological messages (`user` or `assistant`), including `analytics_json: str | None` column persisting validated analytical results across turns.
 - `ApprovalModel`: Human approval holds with proposed SQL and resolution status (`pending`, `approved`, `cancelled`, `failed`).
+- `AnalyticsModel`: Durable analytical execution snapshots (`conversation_id`, `connection_id`, `execution_id`, `user_request`, `status`, `schema_version`, `analytics_json`, `created_at`).
 - `init_db(db_path: str) -> sessionmaker[Session]`: Initializes database tables and returns SQLite session factory.
 
 ### `app/storage/repositories.py`
@@ -692,10 +802,11 @@ Clean repository pattern abstracting SQLite transactions:
 - **`DatabaseKnowledgeRepository`**: `get_profile`, `upsert_profile`, `start_sync`, `finish_sync`, `replace_authoritative_graph`, `list_entities`, `list_relationships`, `add_inference`.
 - **`ConversationRepository`**: `create`, `get`, `list_by_connection`, `add_message`, `get_messages`, `update_summary`, `add_token_usage`.
 - **`ApprovalRepository`**: `create`, `get`, `get_pending`, `get_latest_pending_for_connection`, `resolve`, `list_by_connection`.
+- **`AnalyticsRepository`**: `create(connection_id, conversation_id, execution_id, user_request, status, schema_version, analytics_json)`, `get(id)`, `list_by_conversation(conversation_id)`, `list_by_connection(connection_id)`, `delete_by_conversation(conversation_id)`.
 
 ---
 
-## 8. LLM Provider Subsystem
+## 9. LLM Provider Subsystem
 
 Located in `app/llm/`. Decoupled multi-model architecture enabling heterogeneous model orchestration across different cognitive tasks.
 
@@ -736,7 +847,7 @@ Rather than relying on a single monolithic model, the agent separates cognitive 
 
 ---
 
-## 9. Application & API Orchestration
+## 10. Application & API Orchestration
 
 ### `app/main.py`
 - **`create_app() -> FastAPI`**: Creates FastAPI application, configures CORS, and registers global `AppError` handlers.
@@ -785,20 +896,22 @@ Located in `app/api/`.
 
 #### Conversations API (`app/api/routes/conversations.py`)
 - `GET /conversations?connection_id={id}&limit=50`: List past conversation sessions for a connection, newest first.
-- `GET /conversations/{conversation_id}/messages`: Return all chronological messages in a conversation turn.
+- `GET /conversations/{conversation_id}/messages`: Return all chronological messages in a conversation turn, restoring any persisted `analytics_result`.
+- `GET /conversations/{conversation_id}/analytics`: Retrieve all durable analytical snapshots generated in a conversation session.
 
 #### Interactions API (`app/api/routes/interactions.py`)
-- `POST /interactions`: Main user endpoint. Assesses goal, loads stored intelligence, executes LangGraph workflow, resolves confirmations, tracks token usage, and returns natural-language answer with generated SQL and execution stats.
+- `POST /interactions`: Main user endpoint. Assesses goal, loads stored intelligence, executes LangGraph workflow (including analytics enrichment), resolves confirmations, tracks token usage, and returns natural-language answer with generated SQL, execution stats, and canonical `analytics_result`.
   - **Separation of Errors**: Distinguishes `tool_error` (database/connector failures) from `llm_error` (model generation/token failures).
-  - **Verified Result Fallback**: If LLM generation fails, verified database records are returned directly in the response.
-  - **Technical Diagnostics (`technical_details`)**: Contains `execution_id`, `sql`, `intent`, `execution_result`, `approval_id`, `approval_status`, `safety_report`, `verification_report`, `token_usage`, `error`, `tool_error`, `llm_error`, `response_generation_error`, `raw_execution_result`, and `normalized_result`.
+  - **Verified Result Fallback**: If LLM generation fails, verified database records and analytics insights are returned directly in the response.
+  - **Analytics Integration**: Injects validated `analytics_result` at the response root and within `technical_details`, and persists to SQLite.
+  - **Technical Diagnostics (`technical_details`)**: Contains `execution_id`, `sql`, `intent`, `execution_result`, `approval_id`, `approval_status`, `safety_report`, `verification_report`, `token_usage`, `analytics_result`, `error`, `tool_error`, `llm_error`, `response_generation_error`, `raw_execution_result`, and `normalized_result`.
 - `GET /executions/{id}`: Fetch audit record of a past execution.
 - `PATCH /schema/{schema_id}`: Enrich stored schema with domain descriptions and allowed field values.
 - `POST /connections/{connection_id}/schema/import`: Import JSON schema representation directly.
 
 ---
 
-## 10. Frontend Subsystem
+## 11. Frontend Subsystem
 
 Located in `frontend/`. Implements the **Agentic Database Studio**, a modern React single-page application engineered for natural, safe, and intuitive database interaction.
 
@@ -855,17 +968,24 @@ Typed HTTP client abstraction wrapping backend REST endpoints with defensive err
 - **Interaction Loop**:
   - `sendInteraction(payload: { connection_id, conversation_id?, message }) -> Promise<InteractionResponse>`
 
-### TypeScript Domain Contracts (`frontend/src/types.ts`)
+### TypeScript Domain Contracts (`frontend/src/types.ts` & `frontend/src/types/analytics.ts`)
 Comprehensive type definitions strictly mirroring backend Pydantic models:
 - **Connection Models**: `Connection`, `ConnectionCreate`, `ConnectionUpdate`.
 - **Schema & Metadata Models**: `DatabaseProfile`, `SchemaTable`, `SchemaColumn`, `SchemaData`, `SchemaResponse`.
 - **Token Telemetry**: `TokenUsageDetail`, `ModelCallUsage`, `InteractionTokenUsage`.
 - **Execution & Safety**: `ExecutionResult`, `SafetyReport`, `VerificationReport`, `InteractionTechnicalDetails`.
-- **Interaction Contract**: `InteractionResponse`.
-- **UI State Models**: `ChatMessage` (sender, text, timestamp, token usage, technical details, approval state flags).
+- **Interaction Contract**: `InteractionResponse` (with root and technical details `analytics_result`).
+- **UI State Models**: `ChatMessage` (sender, text, timestamp, token usage, technical details, `analytics_result`, approval state flags).
 - **Business Semantics**: `BusinessEntitySemantics`, `BusinessContext`.
-- **Conversation Persistence**: `ConversationSummary`, `ConversationMessage`.
+- **Conversation Persistence**: `ConversationSummary`, `ConversationMessage` (with `analytics_result`).
 - **Tabular Data**: `TableDataResponse`.
+- **Canonical Analytics Contract (`frontend/src/types/analytics.ts`)**:
+  - `AnalyticsResult`: Root analytical response containing `status`, `dataset`, `artifacts`, `insights`, and `metadata`.
+  - `DatasetPayload`: Structured schema-safe record set (`columns`, `dtypes`, `rows`, `row_count`).
+  - `Artifacts`: Composable visual specifications (`KPIArtifact`, `ChartArtifact`, `ForecastArtifact`, `TableArtifact`, `AnomalyArtifact`).
+  - `ChartArtifact`: Full visual grammar encoding (`chart_type`, `title`, `encoding`, `x_axis`, `y_axis`, `series`, `measures`, `formatting`, `metadata`, `is_estimate`).
+  - `InsightPayload`: Actionable takeaways with `severity` (`info`, `positive`, `warning`, `critical`), metric references, and supporting data rows.
+  - `Visual Encodings`: `AxisSpec`, `SeriesSpec`, `EncodingSpec`, `FormattingSpec`, `ColorTheme`, and 12+ `ChartType` variants.
 
 ### Component Ecosystem (`frontend/src/components/`)
 
@@ -879,11 +999,13 @@ Sticky executive header providing persistent controls across all studio tabs:
 
 #### `ChatInterface.tsx`
 Central conversational workspace combining natural dialogue with database intelligence:
+- **Unified Response & Analytics Flow**: Seamlessly embeds the `AnalyticsCardContainer` directly inside the assistant message bubble (`.message-bubble-assistant`), eliminating distracting section headers (like "Analytics Artifacts") and providing a clean, continuous executive narrative.
+- **Single-Record Suppression**: Enforces strict suppression of analytical views and KPI widgets when SQL query results contain a single record (`rowCount <= 1`), ensuring simple record lookups remain concise and distraction-free.
+- **Clean "Assistant" Identity**: Features a simplified "Assistant" sender label and optimized typography/sizing for rapid cognitive processing.
 - **Dynamic Business-Aware Quick Prompts**: Suggests high-value executive prompts inferred from active business context (workforce metrics, financial growth, customer retention, anomalies).
-- **Natural Human Messaging**: Renders conversational answers cleanly via `MarkdownRenderer` without rigid robotic section templates.
 - **Human-in-the-Loop Confirmation**: Displays prominent approval holding cards for high-risk mutations (`UPDATE`, `DELETE`) with single-click "Proceed with Change" and "Cancel Operation" action buttons.
-- **Diagnostic Controls**: Integrated buttons to open the `TechnicalDetailsDrawer` and `QueryResultsDrawer`.
-- **Conversation Sidebar Toggle**: Left-aligned history toggle button and "New Chat" button.
+- **Side-by-Side Diagnostic & Result Drawers**: Collapsible `TechnicalDetailsDrawer` and `QueryResultsDrawer` positioned unobtrusively below the unified message container.
+- **Conversation Management**: Slide-in drawer toggle for past session recall and instant "New Chat" session reset.
 
 #### `ConversationHistory.tsx`
 Slide-in drawer on the left side of the workspace enabling multi-turn conversation continuity:
@@ -941,11 +1063,33 @@ Slide-out drawer displaying full tabular result sets with responsive horizontal 
 Header badge showing per-turn token usage and conversation cumulative totals, with an interactive popover detailing prompt vs completion tokens and model breakdown.
 
 #### `MarkdownRenderer.tsx`
-GitHub-flavored markdown renderer with customized code block headers, syntax tags, one-click copy buttons, and responsive table styling.
+GitHub-flavored markdown renderer optimized for executive readability:
+- **Executive Word & Metric Highlighting**: Dynamic recursive text scanner (`highlightPlainText`) wrapping key numerical values, currencies (`$120K`), percentages/deltas (`+15.2%`, `-4.0%`), quantities/volumes (`1,450`), and operational status words (`Completed`, `Approved`, `Confirmed`, `Created`, `Deleted`, `Warning`) in styled `.hl-pill` chips for single-glance scannability.
+- **Code Blocks & Syntax Formatting**: Customized code block headers with language tags, syntax highlighting, and one-click clipboard copy buttons.
+- **Responsive Tables**: Clean border rendering, shaded headers, and responsive horizontal scrolling.
+
+### Analytics & Visualization UI Ecosystem (`frontend/src/components/analytics/`)
+Modular, extensible UI component ecosystem consuming canonical `analytics.v1` specifications:
+- **`AnalyticsCardContainer.tsx`**: Unified presentation container rendered directly within the assistant bubble. Eliminates visual segmentation and redundant labels. Enforces strict single-record suppression (`rowCount <= 1` returns `null`). Renders a subtle CSV export button when `rowCount > 1`, followed by KPI cards, charts, forecasts, anomalies, conditional tables, and evidence-backed insights.
+- **`KPIWidget.tsx`**: Executive metric cards presenting key measurements with non-technical compact formatting (`formatCompactNumber`), delta indicators (`+12.4%`, `-3.1%`), benchmark targets, and calculation metadata.
+- **`ChartRenderer.tsx`**: Recharts-powered visualization powerhouse supporting 12+ distinct chart types (`bar`, `horizontal_bar`, `line`, `stepped_line`, `area`, `stacked_area`, `pie`, `donut`, `scatter`, `bubble`, `histogram`, `heatmap`, `combo`, `funnel`, `time_series`, `geo_map`):
+  - **Dynamic Theme Pairing**: Automatically pairs domain-specific executive palettes via `getColorTheme` (`corporate_indigo`, `emerald_growth`, `oceanic_cyan`, `amber_warning`, `amethyst_luxury`, `slate_neutral`).
+  - **Interactive Drill-Down Record Inspector**: Allows users to click on any bar, slice, scatter point, or data cell to trigger an interactive drill-down modal displaying the exact verified records (`ShieldCheck`) contributing to that visual mark.
+  - **High-Precision Custom Tooltips**: Displays formatted compact units for presentation while retaining exact internal numbers on hover.
+  - **Forecast Distinctions**: Automatically marks estimated/projected series with dashed strokes and estimation disclaimers.
+- **`ForecastChart.tsx`**: Specialized time-series forecasting component rendering actual historical data with solid strokes and future projected intervals with dashed strokes and uncertainty envelopes.
+- **`InsightCard.tsx`**: Evidence-driven insight cards with severity badging (`info`, `positive`, `warning`, `critical`). Includes an expandable "Show Underlying Evidence" drawer exposing query context and row-level proof.
+- **`ConditionalTableRenderer.tsx`**: Advanced tabular reports with gradient heatmaps, numeric bar fills, and threshold alerts.
+- **`HeatmapRenderer.tsx` & `FunnelRenderer.tsx` & `GeoMapRenderer.tsx`**: Specialized visualizers for multi-dimensional cross-tabulations, staged conversion funnels, and geographic coordinates.
+- **`AnalyticsFallbackTable.tsx`**: Robust fallback component ensuring that if any chart fails to mount or validate, verified database records are gracefully presented in a structured table.
+
+### Analytics Styling & Utility Foundations (`frontend/src/utils/`)
+- **Executive Color Themes (`frontend/src/utils/colorThemes.ts`)**: Curated semantic palettes avoiding rainbow "candy shop" artifacts. Matches themes based on metrics (`emerald_growth` for revenue, `corporate_indigo` for compensation/org, `amber_warning` for risk/churn).
+- **Human-Friendly Formatting (`frontend/src/utils/formatters.ts`)**: Presentation-layer utility formatting numbers (1.2K, 3.5M, currency) for non-technical users while preserving exact internal floating-point values.
 
 ---
 
-## 11. Summary Index Table
+## 12. Summary Index Table
 
 | Module Path | Primary Classes / Functions | Primary Responsibility |
 |---|---|---|
@@ -969,9 +1113,14 @@ GitHub-flavored markdown renderer with customized code block headers, syntax tag
 | `app/schema/formatter.py` | `format_schema_for_llm` | Compresses canonical schemas and business semantics into context-optimized prompt strings |
 | `app/schema/retrieval.py` | `SchemaRetriever` | Selects relevant schema components for given requests |
 | `app/schema/discovery/engine.py` | `SchemaDiscoveryEngine` | Introspects target database and persists versioned schema snapshots |
+| `app/analytics/schemas.py` | `AnalyticsResult`, `DatasetPayload`, `KPIArtifact`, `ChartArtifact`, `ForecastArtifact`, `TableArtifact`, `AnomalyArtifact`, `InsightPayload` | Canonical Pydantic analytics contract (`analytics.v1`) with visual grammar and validation |
+| `app/analytics/profiler.py` | `DataProfiler`, `ColumnProfile`, `DataProfile` | Statistical analysis, type inference, cardinality, skewness, outliers, and distribution profiling |
+| `app/analytics/engine.py` | `AnalyticsEngine` | Analytical dataset computation, aggregations, trend forecasting, anomaly detection, and insight generation |
+| `app/analytics/selector.py` | `VisualizationSelector` | Deterministic chart selection rule matrix, visual encoding assignment, and candidate ranking |
+| `app/analytics/validator.py` | `AnalyticsValidator`, `ValidationSummary` | Verification of aggregations, non-empty dimensions, field resolution, and evidence validation |
 | `app/conversation.py` | `ConversationService` | Manages conversation continuity, LLM-generated summaries, and natural approval decisions |
-| `app/storage/models.py` | `ConnectionModel`, `SchemaModel`, `ExecutionModel`, `DatabaseProfileModel`, `ConversationModel`, `MessageModel`, `ApprovalModel`, `init_db` | SQLAlchemy ORM tables for the local SQLite metadata database |
-| `app/storage/repositories.py` | `ConnectionRepository`, `SchemaRepository`, `ExecutionRepository`, `DatabaseKnowledgeRepository`, `ConversationRepository`, `ApprovalRepository` | Repository CRUD layer encapsulating SQLite transactions with defensive JSON serialization |
+| `app/storage/models.py` | `ConnectionModel`, `SchemaModel`, `ExecutionModel`, `DatabaseProfileModel`, `ConversationModel`, `MessageModel`, `AnalyticsModel`, `ApprovalModel`, `init_db` | SQLAlchemy ORM tables for the local SQLite metadata database |
+| `app/storage/repositories.py` | `ConnectionRepository`, `SchemaRepository`, `ExecutionRepository`, `DatabaseKnowledgeRepository`, `ConversationRepository`, `AnalyticsRepository`, `ApprovalRepository` | Repository CRUD layer encapsulating SQLite transactions with defensive JSON serialization and analytics persistence |
 | `app/secrets.py` | `CredentialStore` | Operating-system `keyring` wrapper securing passwords away from SQLite |
 | `app/exceptions.py` | `AppError`, `DangerousQueryError`, `SQLValidationError`, `ConnectionError`, `LLMError` | Centralized exception hierarchy |
 | `app/llm/base.py` | `LLMProvider`, `LLMResponse` | Abstract vendor-neutral LLM provider interface |
@@ -989,8 +1138,11 @@ GitHub-flavored markdown renderer with customized code block headers, syntax tag
 | `frontend/src/App.tsx` | `App` | Central single-page application coordinator managing active connection, schema, chat history, and views |
 | `frontend/src/api.ts` | `api`, `request` | Typed HTTP client encapsulating backend API routes for connections, discovery, conversations, and interactions |
 | `frontend/src/types.ts` | `Connection`, `SchemaResponse`, `InteractionResponse`, `ChatMessage`, `BusinessContext`, etc. | TypeScript interface definitions mirroring backend API schemas and UI states |
+| `frontend/src/types/analytics.ts` | `AnalyticsResult`, `DatasetPayload`, `KPIArtifact`, `ChartArtifact`, `InsightPayload`, `ChartType` | TypeScript contracts for canonical analytics specifications |
 | `frontend/src/components/Navbar.tsx` | `Navbar` | Top navigation header with database selector, status indicator, token badge, and view switching |
 | `frontend/src/components/ChatInterface.tsx` | `ChatInterface` | Conversational workspace with dynamic quick prompts, natural responses, approval prompts, and drawer toggles |
+| `frontend/src/components/analytics/AnalyticsCardContainer.tsx` | `AnalyticsCardContainer` | Unified message bubble analytics container with single-record suppression and CSV export |
+| `frontend/src/components/analytics/ChartRenderer.tsx` | `ChartRenderer` | Recharts visualization engine supporting 12+ chart types, drill-down record inspector modal, and executive color themes |
 | `frontend/src/components/ConversationHistory.tsx` | `ConversationHistory` | Left-sidebar conversation drawer with session list, resume capability, and new chat creation |
 | `frontend/src/components/ConnectionManager.tsx` | `ConnectionManager` | Dedicated database connection manager for testing, inline renaming, schema sync, and deletion |
 | `frontend/src/components/ConnectionModal.tsx` | `ConnectionModal` | Dialog modal for configuring and saving new PostgreSQL database connections |
@@ -1002,5 +1154,6 @@ GitHub-flavored markdown renderer with customized code block headers, syntax tag
 | `frontend/src/components/QueryResultsDrawer.tsx` | `QueryResultsDrawer` | Interactive drawer for inspecting full query result sets with horizontal scrolling |
 | `frontend/src/components/TokenBadge.tsx` | `TokenBadge` | Header badge displaying interaction and conversation token consumption with breakdown popover |
 | `frontend/src/components/MarkdownRenderer.tsx` | `MarkdownRenderer` | GitHub-flavored markdown renderer with syntax-highlighted code blocks, copy buttons, and responsive tables |
-| `tests/` | 104 automated test cases across 16 test modules | Full active regression and evaluation suite covering normalization, safety, validation repair, and chat continuity |
+| `frontend/src/utils/colorThemes.ts` & `formatters.ts` | `COLOR_THEMES`, `getColorTheme`, `formatCompactNumber` | Curated executive color palettes and non-technical presentation-layer number formatting |
+| `tests/` | 218 automated test cases across 28 test modules | Full active regression, analytics, safety, validation repair, and chat continuity evaluation suite |
 
