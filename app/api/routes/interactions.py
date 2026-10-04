@@ -22,7 +22,10 @@ from app.api.schemas.api_schemas import (
 from app.connectors.sql.postgresql import PostgreSQLConnector
 from app.exceptions import ConnectionNotFoundError, ExecutionNotFoundError, SchemaNotFoundError
 from app.llm.tracker import TokenTracker, active_token_tracker
+from app.logging import get_logger
 from app.services import Services
+
+logger = get_logger(__name__)
 
 def create_interaction_routes(services: Services) -> APIRouter:
     """Create interaction routes bound to the service container."""
@@ -79,7 +82,8 @@ def create_interaction_routes(services: Services) -> APIRouter:
                         output_tokens=updated_conv.total_output_tokens or 0,
                         total_tokens=updated_conv.total_tokens or 0,
                     )
-                except Exception:
+                except Exception as exc:
+                    logger.warning("Failed to accumulate conversation token usage: %s", exc)
                     conv_total = current_tokens
 
                 token_usage = tracker.to_interaction_token_usage(conversation_total=conv_total)

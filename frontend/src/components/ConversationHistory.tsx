@@ -22,7 +22,8 @@ interface ConversationHistoryProps {
   refreshTrigger?: number;
   onResumeConversation: (
     conversationId: string,
-    messages: ConversationMessage[]
+    messages: ConversationMessage[],
+    totalTokens?: number
   ) => void;
   onNewConversation: () => void;
   onClose: () => void;
@@ -90,7 +91,7 @@ export const ConversationHistory: React.FC<ConversationHistoryProps> = ({
         msgs = await api.getConversationMessages(conv.id);
         setMessages((prev) => ({ ...prev, [conv.id]: msgs }));
       }
-      onResumeConversation(conv.id, msgs);
+      onResumeConversation(conv.id, msgs, conv.total_tokens);
     } catch (err) {
       console.error("Failed to load messages for resume:", err);
     } finally {

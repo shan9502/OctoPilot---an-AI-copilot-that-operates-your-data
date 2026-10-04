@@ -287,3 +287,29 @@ def test_cancelled_approval_interaction_has_token_usage(tmp_path):
     assert data["token_usage"]["current_interaction"]["total_tokens"] == 40
     assert data["token_usage"]["conversation_total"]["total_tokens"] == 40
     assert data["technical_details"]["approval_status"] == "cancelled"
+
+
+def test_services_container_has_conversation_repo_and_accumulates_tokens(tmp_path):
+    from app.config import get_settings
+    from app.services import create_services
+
+    settings = get_settings()
+    settings.sqlite_db_path = str(tmp_path / "services_test.db")
+    s = create_services(settings)
+
+    assert hasattr(s, "conversation_repo")
+    assert s.conversation_repo is not None
+
+    conn = s.connection_repo.create(name="Live PG", database_type="postgresql", connection_metadata={})
+    conv = s.conversation_repo.create(conn.id)
+    assert conv.total_tokens == 0
+
+    c1 = s.conversation_repo.add_token_usage(conv.id, input_tokens=100, output_tokens=50, total_tokens=150)
+    assert c1.total_tokens == 150
+
+    c2 = s.conversation_repo.add_token_usage(conv.id, input_tokens=200, output_tokens=100, total_tokens=300)
+    assert c2.total_tokens == 450
+
+    fetched = s.conversation_repo.get(conv.id)
+    assert fetched.total_tokens == 450
+

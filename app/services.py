@@ -52,6 +52,7 @@ class Services:
 
     settings: Settings
     connection_repo: ConnectionRepository
+    conversation_repo: ConversationRepository
     schema_repo: SchemaRepository
     execution_repo: ExecutionRepository
     llm: LLMProvider  # Primary model (LLM_MODEL) for SQL generation, response generation, higher tasks
@@ -228,6 +229,7 @@ def create_services(settings: Settings) -> Services:
     return Services(
         settings=settings,
         connection_repo=connection_repo,
+        conversation_repo=conversation_repo,
         schema_repo=schema_repo,
         execution_repo=execution_repo,
         llm=primary_llm,

@@ -184,7 +184,11 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleResumeConversation = (newConversationId: string, convMessages: ConversationMessage[]) => {
+  const handleResumeConversation = (
+    newConversationId: string,
+    convMessages: ConversationMessage[],
+    totalTokens?: number
+  ) => {
     // Rebuild the chat message array from stored messages using the ChatMessage shape
     const rebuilt: ChatMessage[] = convMessages.map((m) => {
       let formattedTime = m.created_at;
@@ -206,6 +210,23 @@ export const App: React.FC = () => {
     });
     setMessages(rebuilt);
     setConversationId(newConversationId);
+    if (totalTokens !== undefined && totalTokens > 0) {
+      setLastTokenUsage({
+        conversation_total: {
+          input_tokens: 0,
+          output_tokens: 0,
+          total_tokens: totalTokens,
+        },
+        current_interaction: {
+          input_tokens: 0,
+          output_tokens: 0,
+          total_tokens: totalTokens,
+        },
+        model_calls: [],
+      });
+    } else {
+      setLastTokenUsage(undefined);
+    }
     setShowHistory(false);
     setActiveTab('chat');
   };

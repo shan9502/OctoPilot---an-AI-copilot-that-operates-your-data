@@ -6,30 +6,42 @@ import type { InteractionTokenUsage } from '../types';
 interface TokenBadgeProps {
   usage?: InteractionTokenUsage;
   compact?: boolean;
+  showTotal?: boolean;
 }
 
-export const TokenBadge: React.FC<TokenBadgeProps> = ({ usage, compact = false }) => {
+export const TokenBadge: React.FC<TokenBadgeProps> = ({
+  usage,
+  compact = false,
+  showTotal,
+}) => {
   const [isOpen, setIsOpen] = useState(false);
 
   if (!usage) return null;
 
   const { current_interaction, conversation_total, model_calls } = usage;
 
+  // If showTotal is specified, respect it; otherwise navbar (!compact) defaults to total conversation tokens,
+  // and message bubble (compact) defaults to current turn tokens.
+  const isTotalMode = showTotal !== undefined ? showTotal : !compact;
+  const displayTokens = isTotalMode
+    ? (conversation_total?.total_tokens ?? current_interaction?.total_tokens ?? 0)
+    : (current_interaction?.total_tokens ?? 0);
+
   return (
     <>
       <div
         className={`token-badge ${compact ? 'token-badge-compact' : ''}`}
         onClick={() => setIsOpen(true)}
-        title="View detailed token usage metrics"
+        title={
+          isTotalMode
+            ? `Total conversation tokens: ${displayTokens.toLocaleString()} (click for diagnostics)`
+            : `Interaction tokens: ${displayTokens.toLocaleString()} (click for diagnostics)`
+        }
       >
         <Zap size={12} className="text-amber-400" />
         <span className="token-label">Tokens:</span>
-        <span className="token-curr" title="Current interaction total tokens">
-          {current_interaction?.total_tokens || 0}
-        </span>
-        <span className="token-sep">/</span>
-        <span className="token-total" title="Conversation cumulative total tokens">
-          {conversation_total?.total_tokens || 0} total
+        <span className="token-curr">
+          {displayTokens}
         </span>
       </div>
 

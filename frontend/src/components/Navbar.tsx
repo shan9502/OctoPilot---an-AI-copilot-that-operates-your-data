@@ -127,7 +127,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* Right side diagnostics / token summary */}
       <div className="navbar-right">
         {lastTokenUsage && (
-          <TokenBadge usage={lastTokenUsage} />
+          <TokenBadge usage={lastTokenUsage} showTotal={true} />
         )}
       </div>
     </header>
