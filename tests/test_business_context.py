@@ -177,7 +177,7 @@ def test_api_business_context_and_quick_prompts(tmp_path):
     from app.config import Settings
     from app.services import create_services
 
-    settings = Settings(sqlite_path=str(tmp_path / "test.db"), api_debug=True)
+    settings = Settings(sqlite_db_path=str(tmp_path / "test.db"), api_debug=True)
     services = create_services(settings)
     app = FastAPI()
     app.include_router(create_connection_routes(services))

@@ -129,3 +129,141 @@ def test_gemini_timeout_handling():
         provider = GeminiProvider(api_key="test-key", model="gemini-3.8-flash", max_retries=0)
         with pytest.raises(LLMTimeoutError, match="timed out"):
             provider.generate([{"role": "user", "content": "Hi"}])
+
+
+def test_multi_model_settings_resolution():
+    # 1. Custom decision and smaller models with whitespace
+    s = Settings(
+        gemini_api_key="gk",
+        llm_model=" gemini-3.8-flash ",
+        decision_model=" gemini-3.5-flash-lite ",
+        smaller_llm_model=" gemini-3.5-flash-lite ",
+    )
+    assert s.llm_model == "gemini-3.8-flash"
+    assert s.decision_model == "gemini-3.5-flash-lite"
+    assert s.smaller_llm_model == "gemini-3.5-flash-lite"
+    assert s.resolved_decision_model == "gemini-3.5-flash-lite"
+    assert s.resolved_smaller_llm_model == "gemini-3.5-flash-lite"
+
+    # 2. Defaults fallback to llm_model
+    s_default = Settings(gemini_api_key="gk", llm_model="gemini-3.8-flash", decision_model="", smaller_llm_model="")
+    assert s_default.resolved_decision_model == "gemini-3.8-flash"
+    assert s_default.resolved_smaller_llm_model == "gemini-3.8-flash"
+
+    # 3. Provider resolution per model
+    assert s.resolve_provider_for_model("gemini-3.5-flash-lite") == "gemini"
+    assert s.resolve_provider_for_model("qwen/qwen3.8-27b") == "groq"
+    assert s.resolve_provider_for_model("openai/gpt-oss-120b") == "groq"
+
+
+def test_model_registry_role_mapping():
+    from app.agent.runtime import ModelRegistry
+
+    registry = ModelRegistry(
+        default_model="gemini-3.8-flash",
+        decision_model="gemini-3.5-flash-lite",
+        smaller_model="gemini-3.5-flash-lite",
+    )
+    # Decision roles
+    assert registry.get("DECISION_MODEL").model == "gemini-3.5-flash-lite"
+    assert registry.get("TOOL_SELECTION_MODEL").model == "gemini-3.5-flash-lite"
+    assert registry.get("INTENT_MODEL").model == "gemini-3.5-flash-lite"
+
+    # Smaller / summarization roles
+    assert registry.get("FAST_MODEL").model == "gemini-3.5-flash-lite"
+    assert registry.get("MEMORY_MODEL").model == "gemini-3.5-flash-lite"
+    assert registry.get("SUMMARIZATION_MODEL").model == "gemini-3.5-flash-lite"
+
+    # Primary reasoning roles
+    assert registry.get("REASONING_MODEL").model == "gemini-3.8-flash"
+    assert registry.get("PLANNING_MODEL").model == "gemini-3.8-flash"
+    assert registry.get("SQL_MODEL").model == "gemini-3.8-flash"
+    assert registry.get("RESPONSE_MODEL").model == "gemini-3.8-flash"
+
+
+def test_services_multi_model_instantiation(tmp_path):
+    from app.services import create_services
+
+    settings = Settings(
+        gemini_api_key="gk_test",
+        llm_model="gemini-3.8-flash",
+        decision_model="gemini-3.5-flash-lite",
+        smaller_llm_model="gemini-3.5-flash-lite",
+        sqlite_db_path=str(tmp_path / "test.db"),
+    )
+    with patch("google.genai.Client"):
+        services = create_services(settings)
+        assert services.llm.model == "gemini-3.8-flash"
+        assert services.decision_llm.model == "gemini-3.5-flash-lite"
+        assert services.smaller_llm.model == "gemini-3.5-flash-lite"
+        assert services.get_llm("decision").model == "gemini-3.5-flash-lite"
+        assert services.get_llm("summarization").model == "gemini-3.5-flash-lite"
+        assert services.get_llm("primary").model == "gemini-3.8-flash"
+
+
+def test_agent_nodes_delegates_to_decision_and_primary_models():
+    from app.agent.nodes import AgentNodes
+
+    mock_decision_llm = MagicMock()
+    mock_decision_llm.generate_structured.return_value = LLMResponse(
+        content="",
+        structured={
+            "intent": "read",
+            "explanation": "Looking up records",
+            "target_entities": ["employees"],
+            "selected_tools": ["query_database"],
+            "ambiguities": [],
+        },
+        model="gemini-3.5-flash-lite",
+    )
+
+    mock_primary_llm = MagicMock()
+    mock_primary_llm.generate_structured.return_value = LLMResponse(
+        content="",
+        structured={"sql": "SELECT * FROM employees LIMIT 5;", "explanation": "Retrieve 5 employees"},
+        model="gemini-3.8-flash",
+    )
+    mock_primary_llm.generate.return_value = LLMResponse(
+        content="Here are the employees.",
+        model="gemini-3.8-flash",
+    )
+
+    nodes = AgentNodes(
+        llm=mock_primary_llm,
+        decision_llm=mock_decision_llm,
+        schema_capability=MagicMock(),
+        database_capability=MagicMock(),
+        connector=MagicMock(),
+        validator=MagicMock(),
+    )
+
+    # 1. Intent classification MUST use decision_llm
+    intent_res = nodes.understand_intent({
+        "connection_id": "c1",
+        "user_request": "show employees",
+        "schema_context": "",
+    })
+    assert mock_decision_llm.generate_structured.called
+    assert not mock_primary_llm.generate_structured.called
+    assert intent_res["intent"] == "read"
+    assert intent_res["selected_tools"] == ["query_database"]
+
+    # 2. SQL generation MUST use primary_llm
+    nodes.generate_sql({
+        "connection_id": "c1",
+        "user_request": "show employees",
+        "schema_context": "",
+        "intent": "read",
+    })
+    assert mock_primary_llm.generate_structured.called
+
+    # 3. Response generation MUST use primary_llm
+    resp_res = nodes.generate_response({
+        "user_request": "show employees",
+        "generated_sql": "SELECT 1;",
+        "intent": "read",
+        "execution_result": {"status": "success", "rows": []},
+    })
+    assert mock_primary_llm.generate.called
+    assert resp_res["final_response"] == "Here are the employees."
+

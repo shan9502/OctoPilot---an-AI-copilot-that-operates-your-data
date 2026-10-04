@@ -67,6 +67,7 @@ def build_agent_graph(nodes: AgentNodes) -> StateGraph:
         "validate_sql",
         _route_after_validation,
         {
+            "repair": "generate_sql",
             "read_and_validate": "read_and_validate",
             "execute": "execute_sql",
             "approval": "handle_approval",
@@ -137,13 +138,53 @@ def _route_after_validation(state: AgentState) -> str:
     trace_id = state.get("trace_id")
     if not state.get("validation_valid", False):
         errors = state.get("validation_errors", [])
-        logger.warning("SQL validation failed: %s", errors)
-        observer.log_transition(from_node="validate_sql", to_node="handle_error", reason="validation_failed", trace_id=trace_id)
+        current_attempt = state.get("repair_attempt", 0)
+        max_attempts = state.get("max_repair_attempts", 2)
+
+        if current_attempt < max_attempts:
+            next_attempt = current_attempt + 1
+            logger.warning(
+                "SQL validation failed (repair_attempt=%d/%d). Routing back to generate_sql for repair: %s",
+                next_attempt,
+                max_attempts,
+                errors,
+            )
+            observer.log_transition(
+                from_node="validate_sql",
+                to_node="generate_sql",
+                reason=f"repair_attempt_{next_attempt}",
+                trace_id=trace_id,
+            )
+            observer.log_repair(
+                attempt=next_attempt,
+                max_attempts=max_attempts,
+                errors=errors,
+                trace_id=trace_id,
+            )
+            return "repair"
+
+        logger.warning(
+            "SQL validation failed and max repair attempts reached (%d/%d): %s",
+            current_attempt,
+            max_attempts,
+            errors,
+        )
+        observer.log_transition(
+            from_node="validate_sql",
+            to_node="handle_error",
+            reason="max_repairs_exceeded",
+            trace_id=trace_id,
+        )
         return "error"
 
     intent = (state.get("intent") or "").lower()
     sql = (state.get("generated_sql") or "").strip().upper()
-    is_modifying = intent in {"update", "delete"} or sql.startswith(("UPDATE", "DELETE"))
+    op = (state.get("operation") or "").upper()
+    is_modifying = (
+        intent in {"update", "delete"}
+        or sql.startswith(("UPDATE", "DELETE"))
+        or op in {"UPDATE", "DELETE", "CTE"}
+    )
     if is_modifying:
         observer.log_transition(from_node="validate_sql", to_node="read_and_validate", reason="modifying_operation", trace_id=trace_id)
         return "read_and_validate"
@@ -161,10 +202,12 @@ def _route_after_read_and_validate(state: AgentState) -> str:
     if state.get("has_validation_blockers"):
         observer.log_transition(from_node="read_and_validate", to_node="handle_validation_findings", reason="blocker_detected", trace_id=trace_id)
         return "findings"
+    op = (state.get("operation") or "").upper()
     if (
         state.get("route") == "approval"
         or state.get("requires_confirmation")
         or state.get("intent") in {"update", "delete"}
+        or op in {"UPDATE", "DELETE", "CTE"}
     ):
         observer.log_transition(from_node="read_and_validate", to_node="handle_approval", reason="single_confirmation_gate", trace_id=trace_id)
         return "approval"

@@ -82,3 +82,29 @@ class DatabaseConnector(ABC):
     @abstractmethod
     def is_connected(self) -> bool:
         """Whether the connector currently holds an active connection."""
+
+    @property
+    def dialect(self) -> str:
+        """The SQL dialect used by this connector (e.g. postgres, mysql, sqlite, mssql, oracle)."""
+        return "postgres"
+
+    def compile_comparison(
+        self,
+        column: str,
+        value: Any,
+        operator: str = "EQUALS",
+        semantics: str = "CASE_INSENSITIVE",
+        collation: str | None = None,
+        entity_pk: str | int | None = None,
+    ) -> str:
+        """Compile a semantic comparison into dialect-specific SQL."""
+        from app.capabilities.comparison import compile_comparison
+        return compile_comparison(
+            column=column,
+            value=value,
+            operator=operator,
+            semantics=semantics,
+            dialect=self.dialect,
+            collation=collation,
+            entity_pk=entity_pk,
+        )

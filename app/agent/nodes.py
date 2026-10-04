@@ -19,6 +19,7 @@ from app.agent.prompts import (
     SYSTEM_PROMPT,
     VALIDATION_FINDINGS_PROMPT,
 )
+from app.agent.runtime import is_internal_ambiguity, resolve_intent_with_model
 from app.agent.state import AgentState
 from app.capabilities.database import DatabaseCapability
 from app.capabilities.safety import ReadAndValidateCapability, SafetyImpactReport
@@ -75,13 +76,17 @@ class AgentNodes:
         self,
         *,
         llm: LLMProvider,
+        decision_llm: LLMProvider | None = None,
+        smaller_llm: LLMProvider | None = None,
         schema_capability: SchemaCapability,
         database_capability: DatabaseCapability,
         connector: DatabaseConnector,
         validator: SQLValidator,
         safety_capability: ReadAndValidateCapability | None = None,
     ) -> None:
-        self._llm = llm
+        self._llm = llm  # Primary model: SQL generation, response generation, higher reasoning tasks
+        self._decision_llm = decision_llm or llm  # Decision model: Intent classification, tool selections
+        self._smaller_llm = smaller_llm or decision_llm or llm  # Smaller model: lightweight tasks
         self._schema_cap = schema_capability
         self._db_cap = database_capability
         self._connector = connector
@@ -110,42 +115,18 @@ class AgentNodes:
     # ── 2. Understand Intent ───────────────────────────────────────────
 
     def understand_intent(self, state: AgentState) -> dict[str, Any]:
-        """Classify the user's intent using the LLM."""
+        """Classify the user's intent and select appropriate tools using the authoritative decision model."""
         trace_id = state.get("trace_id")
         observer.log_state(node="understand_intent", iteration=state.get("retry_count", 0) + 1, trace_id=trace_id)
-        from pydantic import BaseModel, Field
 
-        class IntentResponse(BaseModel):
-            intent: str
-            explanation: str = ""
-            target_entities: list[str] = Field(default_factory=list)
-            ambiguities: list[str] = Field(default_factory=list)
+        intent_details = state.get("intent_details")
+        # Check if pre-graph runtime assessment already performed authoritative resolution with the decision model
+        if intent_details and intent_details.get("intent"):
+            intent = intent_details["intent"]
+            business_ambiguities = intent_details.get("ambiguities", [])
+            selected_tools = intent_details.get("selected_tools", [])
+            resolved_entity = intent_details.get("resolved_entity", "")
 
-        prompt = INTENT_PROMPT.format(
-            schema_context=state.get("schema_context", ""),
-            user_request=state["user_request"],
-            conversation_summary=state.get("conversation_summary", "No previous conversation."),
-        )
-
-        try:
-            response = self._llm.generate_structured(
-                [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-                response_model=IntentResponse,
-            )
-            record_response_tokens(response)
-            data = response.structured or {}
-            intent = data.get("intent", "read")
-            ambiguities = data.get("ambiguities", [])
-            business_ambiguities = [
-                ambiguity for ambiguity in ambiguities if not self._is_internal_ambiguity(ambiguity)
-            ]
-
-            # The routing assessment is calculated before the LLM call.  Do
-            # not let the model turn an opaque key, ID, code, or schema detail
-            # into user work; it should be resolved during SQL planning.
             if business_ambiguities:
                 observer.log_routing(
                     intent="clarification",
@@ -154,23 +135,16 @@ class AgentNodes:
                     route="clarification",
                     trace_id=trace_id,
                 )
-                return {
+                updates: dict[str, Any] = {
                     "intent": "clarification",
-                    "intent_details": {**data, "ambiguities": business_ambiguities},
+                    "intent_details": intent_details,
+                    "route": "clarification",
                 }
-
-            if intent == "clarification":
-                intent = state.get("intent")
-                if not intent or intent == "clarification":
-                    text = state.get("user_request", "").lower()
-                    if any(w in text for w in ("add", "create", "insert", "new")):
-                        intent = "create"
-                    elif any(w in text for w in ("delete", "remove", "erase")):
-                        intent = "delete"
-                    elif any(w in text for w in ("update", "change", "rename", "set")):
-                        intent = "update"
-                    else:
-                        intent = "read"
+                if resolved_entity:
+                    updates["resolved_entity"] = resolved_entity
+                if selected_tools:
+                    updates["selected_tools"] = selected_tools
+                return updates
 
             observer.log_routing(
                 intent=intent,
@@ -179,10 +153,74 @@ class AgentNodes:
                 route=state.get("route", "direct"),
                 trace_id=trace_id,
             )
-            return {
+            updates = {
                 "intent": intent,
-                "intent_details": {**data, "ambiguities": business_ambiguities},
+                "intent_details": intent_details,
             }
+            if resolved_entity:
+                updates["resolved_entity"] = resolved_entity
+            if selected_tools:
+                updates["selected_tools"] = selected_tools
+            return updates
+
+        # Otherwise, run the authoritative resolution engine
+        conv_context = (
+            state.get("conversation_context")
+            or state.get("conversation_summary")
+            or "No previous conversation."
+        )
+        try:
+            resolution = resolve_intent_with_model(
+                decision_llm=self._decision_llm,
+                goal=state["user_request"],
+                schema_context=state.get("schema_context", ""),
+                conversation_context=conv_context,
+            )
+
+            details = {
+                "intent": resolution.intent,
+                "explanation": resolution.explanation,
+                "target_entities": resolution.target_entities,
+                "selected_tools": resolution.selected_tools,
+                "resolved_entity": resolution.resolved_entity,
+                "ambiguities": resolution.ambiguities,
+            }
+
+            if resolution.ambiguities:
+                observer.log_routing(
+                    intent="clarification",
+                    complexity=state.get("complexity", "simple"),
+                    risk=state.get("risk", "safe"),
+                    route="clarification",
+                    trace_id=trace_id,
+                )
+                updates = {
+                    "intent": "clarification",
+                    "intent_details": details,
+                    "route": "clarification",
+                }
+                if resolution.resolved_entity:
+                    updates["resolved_entity"] = resolution.resolved_entity
+                if resolution.selected_tools:
+                    updates["selected_tools"] = resolution.selected_tools
+                return updates
+
+            observer.log_routing(
+                intent=resolution.intent,
+                complexity=state.get("complexity", "simple"),
+                risk=state.get("risk", "safe"),
+                route=state.get("route", "direct"),
+                trace_id=trace_id,
+            )
+            updates = {
+                "intent": resolution.intent,
+                "intent_details": details,
+            }
+            if resolution.resolved_entity:
+                updates["resolved_entity"] = resolution.resolved_entity
+            if resolution.selected_tools:
+                updates["selected_tools"] = resolution.selected_tools
+            return updates
         except Exception as e:
             logger.error("Intent classification failed: %s", e)
             observer.log_error(node="understand_intent", error_type=type(e).__name__, message=str(e), trace_id=trace_id)
@@ -193,7 +231,21 @@ class AgentNodes:
     def generate_sql(self, state: AgentState) -> dict[str, Any]:
         """Ask the LLM to produce a SQL query."""
         trace_id = state.get("trace_id")
-        observer.log_state(node="generate_sql", iteration=state.get("retry_count", 0) + 1, trace_id=trace_id)
+        repair_attempt = state.get("repair_attempt", 0)
+        val_errors = state.get("validation_errors", [])
+        is_repair = bool(val_errors and not state.get("validation_valid", True))
+        if is_repair:
+            repair_attempt += 1
+
+        state_attrs: dict[str, Any] = {
+            "node": "generate_sql",
+            "iteration": state.get("retry_count", 0) + 1,
+            "trace_id": trace_id,
+        }
+        if repair_attempt > 0:
+            state_attrs["repair_attempt"] = repair_attempt
+        observer.log_state(**state_attrs)
+
         from pydantic import BaseModel, Field
 
         class SQLResponse(BaseModel):
@@ -201,12 +253,33 @@ class AgentNodes:
             explanation: str = ""
             tables_used: list[str] = Field(default_factory=list)
 
+        conv_context = (
+            state.get("conversation_context")
+            or state.get("conversation_summary")
+            or "No previous conversation."
+        )
+
+        repair_context = ""
+        if is_repair:
+            failed_sql = state.get("generated_sql", "")
+            max_attempts = state.get("max_repair_attempts", 2)
+            errors_str = "\n".join(f"- {e}" for e in val_errors)
+            repair_context = (
+                f"\n\n--- PREVIOUS SQL ATTEMPT FAILED VALIDATION (Repair attempt {repair_attempt} of {max_attempts}) ---\n"
+                f"Failed SQL:\n```sql\n{failed_sql}\n```\n"
+                f"Validation Errors:\n{errors_str}\n\n"
+                f"REPAIR INSTRUCTIONS:\n"
+                f"Carefully correct the SQL to eliminate all validation errors above. "
+                f"Ensure all referenced tables and columns exist in the database schema and adhere to PostgreSQL syntax.\n"
+            )
+
         prompt = SQL_GENERATION_PROMPT.format(
             schema_context=state.get("schema_context", ""),
             user_request=state["user_request"],
             intent=state.get("intent", "read"),
-            conversation_summary=state.get("conversation_summary", "No previous conversation."),
-        )
+            conversation_summary=conv_context,
+            resolved_entity=state.get("resolved_entity", "") or "None",
+        ) + repair_context
 
         try:
             response = self._llm.generate_structured(
@@ -222,24 +295,36 @@ class AgentNodes:
                 "generated_sql": data.get("sql", ""),
                 "sql_explanation": data.get("explanation", ""),
                 "tables_used": data.get("tables_used", []),
+                "repair_attempt": repair_attempt,
+                "validation_valid": True,
+                "validation_errors": [],
             }
         except Exception as e:
             logger.error("SQL generation failed: %s", e)
             observer.log_error(node="generate_sql", error_type=type(e).__name__, message=str(e), trace_id=trace_id)
-            return {"error": f"SQL generation failed: {e}"}
+            return {"error": f"SQL generation failed: {e}", "repair_attempt": repair_attempt}
 
     # ── 4. Validate SQL ────────────────────────────────────────────────
 
     def validate_sql(self, state: AgentState) -> dict[str, Any]:
         """Validate the generated SQL using SQLGlot + schema."""
         trace_id = state.get("trace_id")
-        observer.log_state(node="validate_sql", iteration=state.get("retry_count", 0) + 1, trace_id=trace_id)
+        repair_attempt = state.get("repair_attempt", 0)
+        state_attrs: dict[str, Any] = {
+            "node": "validate_sql",
+            "iteration": state.get("retry_count", 0) + 1,
+            "trace_id": trace_id,
+        }
+        if repair_attempt > 0:
+            state_attrs["repair_attempt"] = repair_attempt
+        observer.log_state(**state_attrs)
         sql = state.get("generated_sql", "")
         if not sql:
             observer.log_validation(valid=False, errors=["No SQL was generated"], trace_id=trace_id)
             return {
                 "validation_valid": False,
                 "validation_errors": ["No SQL was generated"],
+                "repair_attempt": repair_attempt,
             }
 
         # Load schema for validation
@@ -263,6 +348,8 @@ class AgentNodes:
             "requires_confirmation": result.requires_confirmation,
             "confirmation_reason": result.confirmation_reason,
             "generated_sql": result.normalized_sql or sql,
+            "repair_attempt": repair_attempt,
+            "operation": result.operation,
         }
 
     # ── 5. Execute SQL ─────────────────────────────────────────────────
@@ -274,6 +361,18 @@ class AgentNodes:
         if not sql:
             observer.log_error(node="execute_sql", error_type="ValueError", message="No SQL to execute", trace_id=trace_id)
             return {"error": "No SQL to execute"}
+
+        if state.get("has_validation_blockers"):
+            observer.log_error(node="execute_sql", error_type="SafetyBlockerError", message="Execution blocked by safety policy", trace_id=trace_id)
+            return {"error": "Execution blocked by safety policy", "tool_error": "Execution blocked by safety policy"}
+
+        if not state.get("validation_valid", True):
+            observer.log_error(node="execute_sql", error_type="ValidationError", message="Execution blocked: SQL is invalid", trace_id=trace_id)
+            return {"error": "Execution blocked: SQL is invalid", "tool_error": "Execution blocked: SQL is invalid"}
+
+        if state.get("requires_confirmation") and not state.get("confirmed", False):
+            observer.log_error(node="execute_sql", error_type="ConfirmationRequiredError", message="Execution requires user confirmation", trace_id=trace_id)
+            return {"error": "Execution requires user confirmation", "tool_error": "Execution requires user confirmation"}
 
         observer.log_tool(tool="database_capability", action="execute_query", trace_id=trace_id)
         result = self._db_cap.execute_query(
@@ -327,8 +426,10 @@ class AgentNodes:
             updates["tool_error"] = result.get("error")
 
         safety_data = state.get("safety_report")
-        if safety_data:
-            pre_report = SafetyImpactReport(**safety_data)
+        pre_report = SafetyImpactReport(**safety_data) if safety_data else None
+
+        mutations = self._safety_cap.extract_mutations(sql)
+        if pre_report or mutations:
             verification = self._safety_cap.verify_execution(
                 self._connector,
                 sql,
@@ -357,7 +458,9 @@ class AgentNodes:
         intent = (state.get("intent") or "").lower()
 
         sql_upper = sql.strip().upper()
-        is_modifying = intent in {"update", "delete"} or sql_upper.startswith(("UPDATE", "DELETE"))
+        mutations = self._safety_cap.extract_mutations(sql)
+        has_modifying_mutation = any(m.operation in {"UPDATE", "DELETE"} for m in mutations)
+        is_modifying = intent in {"update", "delete"} or sql_upper.startswith(("UPDATE", "DELETE")) or has_modifying_mutation
         if not is_modifying:
             return {"has_validation_blockers": False}
 
@@ -450,7 +553,11 @@ class AgentNodes:
     def handle_error(self, state: AgentState) -> dict[str, Any]:
         """Handle errors by generating a user-friendly message."""
         trace_id = state.get("trace_id")
-        error_msg = state.get("error", "An error occurred during execution")
+        val_errors = state.get("validation_errors", [])
+        if val_errors and not state.get("validation_valid", True):
+            error_msg = f"SQL validation failed after {state.get('repair_attempt', 0)} repair attempt(s): {'; '.join(val_errors)}"
+        else:
+            error_msg = state.get("error", "An error occurred during execution")
         observer.log_error(
             node="handle_error",
             error_type="ExecutionError",
@@ -458,8 +565,9 @@ class AgentNodes:
             trace_id=trace_id,
         )
         return {
-            "final_response": "I could not complete that request. Nothing was changed.",
+            "final_response": "I could not complete that request safely. No changes were made.",
             "tool_error": state.get("tool_error") or error_msg,
+            "error": error_msg,
         }
 
     def handle_validation_findings(self, state: AgentState) -> dict[str, Any]:

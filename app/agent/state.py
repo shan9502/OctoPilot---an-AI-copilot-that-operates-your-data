@@ -18,11 +18,14 @@ class AgentState(TypedDict, total=False):
     user_request: str
     goal: str
     conversation_summary: str
+    conversation_context: str
+    recent_messages: list[dict[str, Any]]
     constraints: dict[str, Any]
 
     # ── Intent ──
     intent: str  # read | create | update | delete | analysis | diagnostic | cleanup
     intent_details: dict[str, Any]
+    resolved_entity: str
     complexity: str  # simple | medium | complex
     risk: str  # safe | moderate | high | critical
     route: str  # direct | planned | autonomous | approval
@@ -48,6 +51,7 @@ class AgentState(TypedDict, total=False):
     tables_used: list[str]
 
     # ── Validation & Pre-Write Safety ──
+    operation: str
     validation_valid: bool
     validation_errors: list[str]
     validation_warnings: list[str]
@@ -75,5 +79,8 @@ class AgentState(TypedDict, total=False):
     tool_error: str
     llm_error: str
     retry_count: int
+    repair_attempt: int
+    max_repair_attempts: int
     replan_count: int
     tool_calls: int
+

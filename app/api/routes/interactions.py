@@ -109,8 +109,13 @@ def create_interaction_routes(services: Services) -> APIRouter:
                 services.register_connector(body.connection_id, connector)
 
             # A pending action may be run only by a short, explicit confirmation in
-            # the same conversation. The exact previously reviewed statement is
-            # validated again immediately before execution.
+            # the same conversation. If the user provides a different message or query,
+            # any pending approval in this conversation is immediately expired to prevent
+            # stale or misattributed execution.
+            if pending_approval and not decision:
+                services.approvals.resolve(pending_approval.id, "expired")
+                pending_approval = None
+
             if pending_approval and decision:
                 observer.log_confirmation(
                     approval_id=pending_approval.id,
@@ -274,11 +279,53 @@ def create_interaction_routes(services: Services) -> APIRouter:
                     ),
                 )
 
-            # A chat request only consumes stored knowledge.  Onboarding/sync is
+            # A chat request only consumes stored knowledge. Onboarding/sync is
             # explicit so repeated requests never rediscover the target database.
+            recent_dialogue = ""
+            if hasattr(services.conversations, "format_recent_dialogue"):
+                try:
+                    recent_dialogue = services.conversations.format_recent_dialogue(
+                        conversation.id, exclude_last=True, max_messages=6
+                    )
+                except Exception:
+                    recent_dialogue = ""
+
+            conversation_context = ""
+            if hasattr(services.conversations, "build_context_string"):
+                conversation_context = services.conversations.build_context_string(
+                    summary=conversation.summary, dialogue=recent_dialogue
+                )
+            else:
+                conversation_context = conversation.summary or ""
+
+            recent_history = []
+            if hasattr(services.conversations, "get_recent_history"):
+                try:
+                    recent_history = services.conversations.get_recent_history(
+                        conversation.id, exclude_last=True, max_messages=6
+                    )
+                except Exception:
+                    recent_history = []
+
+            schema_context = ""
+            if hasattr(services, "knowledge_service") and hasattr(services.knowledge_service, "get_relevant_schema"):
+                try:
+                    schema_context = services.knowledge_service.get_relevant_schema(body.connection_id, body.message)
+                except Exception:
+                    schema_context = ""
+
             try:
-                assessment = services.runtime.assess(body.message)
-                runtime_context = services.runtime.build_context(body.connection_id, body.message)
+                assessment = services.runtime.assess(
+                    body.message,
+                    conversation_context=conversation_context,
+                    schema_context=schema_context,
+                )
+                runtime_context = services.runtime.build_context(
+                    body.connection_id,
+                    body.message,
+                    conversation_context=conversation_context,
+                    pre_resolved_tools=assessment.selected_tools,
+                )
             except SchemaNotFoundError:
                 observer.log_error(node="router", error_type="SchemaNotFoundError", message="Database is not onboarded", trace_id=trace_id)
                 observer.log_status(status="failed", error="Database not onboarded", duration_ms=(time.perf_counter() - req_start) * 1000, trace_id=trace_id)
@@ -300,9 +347,19 @@ def create_interaction_routes(services: Services) -> APIRouter:
                 trace_id=trace_id,
             )
 
+            # Resolve role-based LLMs defensively supporting mock services
+            def _resolve_service_llm(role: str) -> Any:
+                if isinstance(services, Services):
+                    return getattr(services, role, services.llm)
+                if hasattr(services, "__dict__") and role in services.__dict__:
+                    return getattr(services, role)
+                return getattr(services, "llm", None)
+
             # Build agent nodes wired to this connector
             nodes = AgentNodes(
                 llm=services.llm,
+                decision_llm=_resolve_service_llm("decision_llm") or services.llm,
+                smaller_llm=_resolve_service_llm("smaller_llm") or services.llm,
                 schema_capability=services.schema_capability,
                 database_capability=services.database_capability,
                 safety_capability=services.safety_capability,
@@ -312,12 +369,15 @@ def create_interaction_routes(services: Services) -> APIRouter:
 
             # Compile and run the graph
             graph = compile_agent_graph(nodes)
+            resolved_tools = assessment.selected_tools or runtime_context["tools"]
             result = graph.invoke({
                 "trace_id": trace_id,
                 "connection_id": body.connection_id,
                 "user_request": body.message,
                 "goal": body.message,
                 "conversation_summary": conversation.summary,
+                "conversation_context": conversation_context,
+                "recent_messages": recent_history,
                 "intent": assessment.intent,
                 "complexity": assessment.complexity.value,
                 "risk": assessment.risk.value,
@@ -325,8 +385,19 @@ def create_interaction_routes(services: Services) -> APIRouter:
                 "context": runtime_context,
                 "available_capabilities": runtime_context["capabilities"],
                 "selected_skills": runtime_context["skills"],
-                "selected_tools": runtime_context["tools"],
+                "selected_tools": resolved_tools,
+                "resolved_entity": assessment.resolved_entity,
+                "intent_details": {
+                    "intent": assessment.intent,
+                    "explanation": assessment.explanation,
+                    "target_entities": assessment.target_entities,
+                    "selected_tools": resolved_tools,
+                    "resolved_entity": assessment.resolved_entity,
+                    "ambiguities": assessment.ambiguities,
+                },
                 "retry_count": 0,
+                "repair_attempt": 0,
+                "max_repair_attempts": getattr(services.runtime.limits, "max_repair_attempts", 2) if hasattr(services, "runtime") and hasattr(services.runtime, "limits") else 2,
             })
 
             approval_id = None

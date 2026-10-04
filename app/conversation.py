@@ -39,6 +39,47 @@ class ConversationService:
     def record_user(self, conversation_id: str, message: str) -> None:
         self._repository.add_message(conversation_id, "user", message)
 
+    def get_recent_history(
+        self,
+        conversation_id: str,
+        *,
+        exclude_last: bool = True,
+        max_messages: int = 6,
+    ) -> list[dict[str, str]]:
+        """Return the most recent dialogue turns as a list of role/content dicts."""
+        messages = list(self._repository.get_messages(conversation_id))
+        if exclude_last and messages:
+            messages = messages[:-1]
+        recent = messages[-max_messages:]
+        return [{"role": m.role, "content": m.content} for m in recent]
+
+    def format_recent_dialogue(
+        self,
+        conversation_id: str,
+        *,
+        exclude_last: bool = True,
+        max_messages: int = 6,
+    ) -> str:
+        """Format the most recent dialogue turns for LLM prompt injection."""
+        history = self.get_recent_history(conversation_id, exclude_last=exclude_last, max_messages=max_messages)
+        if not history:
+            return ""
+        lines = []
+        for msg in history:
+            speaker = "User" if msg["role"] == "user" else "Assistant"
+            lines.append(f"{speaker}: {msg['content']}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def build_context_string(summary: str | None = None, dialogue: str = "") -> str:
+        """Combine persistent summary and recent dialogue into a coherent context block."""
+        parts = []
+        if summary and summary.strip():
+            parts.append(f"Conversation Summary:\n{summary.strip()}")
+        if dialogue and dialogue.strip():
+            parts.append(f"Recent Dialogue:\n{dialogue.strip()}")
+        return "\n\n".join(parts) if parts else "No previous conversation context."
+
     def complete_turn(self, conversation: ConversationModel, user_message: str, assistant_response: str) -> str:
         """Persist the response and update summary; use a safe fallback on LLM failure."""
         self._repository.add_message(conversation.id, "assistant", assistant_response)
@@ -61,6 +102,7 @@ class ConversationService:
             # Conversation persistence cannot be dependent on an external model.
             summary = self._fallback_summary(conversation.summary, user_message, assistant_response)
         self._repository.update_summary(conversation.id, summary)
+        conversation.summary = summary
         return summary
 
     @staticmethod

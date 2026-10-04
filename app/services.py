@@ -53,7 +53,9 @@ class Services:
     connection_repo: ConnectionRepository
     schema_repo: SchemaRepository
     execution_repo: ExecutionRepository
-    llm: LLMProvider
+    llm: LLMProvider  # Primary model (LLM_MODEL) for SQL generation, response generation, higher tasks
+    decision_llm: LLMProvider  # Decision model (DECISION_MODEL) for intent classification & tool selections
+    smaller_llm: LLMProvider  # Smaller model (SMALLER_LLM_MODEL) for conversation summarization
     schema_capability: SchemaCapability
     database_capability: DatabaseCapability
     validator: SQLValidator
@@ -90,6 +92,54 @@ class Services:
         metadata["password"] = self.credentials.get_database_password(connection_id)
         return metadata
 
+    def get_llm(self, role_or_model: str = "primary") -> LLMProvider:
+        """Retrieve an LLM provider for a specific role or arbitrary model name."""
+        role_clean = role_or_model.lower().strip()
+        if role_clean in ("decision", "intent", "tool", "tool_selection"):
+            return self.decision_llm
+        if role_clean in ("smaller", "summary", "summarization", "fast", "memory"):
+            return self.smaller_llm
+        if role_clean in ("primary", "sql", "response", "reasoning", "planning"):
+            return self.llm
+        return create_llm_provider(self.settings, role_or_model)
+
+
+def create_llm_provider(
+    settings: Settings,
+    model: str | None = None,
+    *,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+    timeout: int | None = None,
+) -> LLMProvider:
+    """Instantiate the appropriate LLM provider for a specific model name."""
+    model_name = (model or settings.llm_model).strip()
+    provider_name = settings.resolve_provider_for_model(model_name)
+    temp = temperature if temperature is not None else settings.llm_temperature
+    tokens = max_tokens if max_tokens is not None else settings.llm_max_tokens
+    t_out = timeout if timeout is not None else settings.llm_timeout
+
+    if provider_name == "gemini":
+        if not settings.gemini_api_key:
+            raise LLMError(f"GEMINI_API_KEY is not set. Configure it in .env to use Gemini model '{model_name}'.")
+        return GeminiProvider(
+            api_key=settings.gemini_api_key,
+            model=model_name,
+            default_temperature=temp,
+            default_max_tokens=tokens,
+            timeout=t_out,
+        )
+    else:
+        if not settings.groq_api_key:
+            raise LLMError(f"GROQ_API_KEY is not set. Configure it in .env to use Groq model '{model_name}'.")
+        return GroqProvider(
+            api_key=settings.groq_api_key,
+            model=model_name,
+            default_temperature=temp,
+            default_max_tokens=tokens,
+            timeout=t_out,
+        )
+
 
 def create_services(settings: Settings) -> Services:
     """Bootstrap all application services."""
@@ -102,28 +152,36 @@ def create_services(settings: Settings) -> Services:
     conversation_repo = ConversationRepository(session_factory)
     approval_repo = ApprovalRepository(session_factory)
 
-    # 2. LLM
-    provider = settings.resolved_llm_provider
-    if provider == "gemini":
-        if not settings.gemini_api_key:
-            raise LLMError("GEMINI_API_KEY is not set. Configure it in .env to use Gemini models.")
-        llm = GeminiProvider(
-            api_key=settings.gemini_api_key,
-            model=settings.llm_model.strip(),
-            default_temperature=settings.llm_temperature,
-            default_max_tokens=settings.llm_max_tokens,
-            timeout=settings.llm_timeout,
-        )
+    # 2. Multi-Model LLM Configuration
+    # Primary model (LLM_MODEL): SQL generation, response generation, higher tasks
+    # Decision model (DECISION_MODEL): Intent classification, tool selection
+    # Smaller model (SMALLER_LLM_MODEL): Conversation summarization, smaller tasks
+    primary_model = settings.llm_model.strip()
+    decision_model = settings.resolved_decision_model
+    smaller_model = settings.resolved_smaller_llm_model
+
+    primary_llm = create_llm_provider(settings, primary_model)
+
+    if (
+        decision_model == primary_model
+        and settings.resolve_provider_for_model(decision_model) == settings.resolve_provider_for_model(primary_model)
+    ):
+        decision_llm = primary_llm
     else:
-        if not settings.groq_api_key:
-            raise LLMError("GROQ_API_KEY is not set. Configure it in .env to use Groq models.")
-        llm = GroqProvider(
-            api_key=settings.groq_api_key,
-            model=settings.llm_model.strip(),
-            default_temperature=settings.llm_temperature,
-            default_max_tokens=settings.llm_max_tokens,
-            timeout=settings.llm_timeout,
-        )
+        decision_llm = create_llm_provider(settings, decision_model)
+
+    if (
+        smaller_model == primary_model
+        and settings.resolve_provider_for_model(smaller_model) == settings.resolve_provider_for_model(primary_model)
+    ):
+        smaller_llm = primary_llm
+    elif (
+        smaller_model == decision_model
+        and settings.resolve_provider_for_model(smaller_model) == settings.resolve_provider_for_model(decision_model)
+    ):
+        smaller_llm = decision_llm
+    else:
+        smaller_llm = create_llm_provider(settings, smaller_model)
 
     # 3. Schema subsystem
     discovery_engine = SchemaDiscoveryEngine(schema_repo)
@@ -140,25 +198,38 @@ def create_services(settings: Settings) -> Services:
         require_confirmation=settings.require_confirmation_for_destructive,
     )
 
-    # 5. Validator & Safety
+    # 5. Validator, Safety & Autonomous Runtime
     validator = SQLValidator(dialect="postgres")
     safety_capability = ReadAndValidateCapability(dialect="postgres")
+    models_registry = ModelRegistry(
+        default_model=primary_model,
+        decision_model=decision_model,
+        smaller_model=smaller_model,
+    )
     runtime = AutonomousRuntime(
         knowledge=knowledge,
-        models=ModelRegistry(settings.llm_model.strip()),
+        models=models_registry,
         skills=default_skill_registry(),
         tools=default_tool_registry(),
+        decision_llm=decision_llm,
     )
-    conversations = ConversationService(conversation_repo, llm)
+    conversations = ConversationService(conversation_repo, smaller_llm)
 
-    logger.info("All services initialised")
+    logger.info(
+        "All services initialised with models: primary=%s, decision=%s, smaller=%s",
+        primary_model,
+        decision_model,
+        smaller_model,
+    )
 
     return Services(
         settings=settings,
         connection_repo=connection_repo,
         schema_repo=schema_repo,
         execution_repo=execution_repo,
-        llm=llm,
+        llm=primary_llm,
+        decision_llm=decision_llm,
+        smaller_llm=smaller_llm,
         schema_capability=schema_capability,
         database_capability=database_capability,
         validator=validator,

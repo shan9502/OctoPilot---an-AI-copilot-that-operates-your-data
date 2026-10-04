@@ -311,6 +311,25 @@ class AgentObserver:
         level = "WARN" if not valid else "INFO"
         return self.emit("VALIDATOR", "decision", trace_id=trace_id, level=level, **attrs)
 
+    def log_repair(
+        self,
+        *,
+        attempt: int,
+        max_attempts: int,
+        errors: list[str] | None = None,
+        trace_id: str | None = None,
+    ) -> AgentEvent:
+        """Log bounded SQL validation repair attempt."""
+        attrs: dict[str, Any] = {
+            "repair_attempt": f"{attempt}/{max_attempts}",
+            "attempt": attempt,
+            "max_attempts": max_attempts,
+        }
+        if errors:
+            attrs["errors"] = [summarize_payload(e, 40) for e in errors]
+        return self.emit("REPAIR", "validation_failed", trace_id=trace_id, level="WARN", **attrs)
+
+
     def log_safety(
         self,
         *,

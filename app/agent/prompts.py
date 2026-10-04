@@ -26,16 +26,16 @@ Rules:
 - ONLY reference tables and columns that exist in the provided schema.
 - For SELECT/read queries, include a LIMIT of at most 50 records.
 - For business questions (e.g. performance, growth, trends, KPIs, attention areas), perform the appropriate aggregations, joins, date filters, or rankings.
-- Never generate DDL (CREATE TABLE, DROP TABLE, ALTER TABLE).
+- Never generate DDL (CREATE TABLE, DROP TABLE, ALTER TABLE) or procedural PL/pgSQL blocks (DO $$ ... $$). Only generate standard declarative SQL statements (SELECT, INSERT, UPDATE, DELETE).
 """
 
 INTENT_PROMPT = """\
-Analyse the following user request and determine the intent.
+Analyse the following user request and determine the intent, resolving any context or references.
 
 Database schema and business context:
 {schema_context}
 
-Conversation summary:
+Conversation context & history:
 {conversation_summary}
 
 User request: "{user_request}"
@@ -45,14 +45,24 @@ Respond in JSON with:
   "intent": "read" | "create" | "update" | "delete" | "clarification",
   "explanation": "brief explanation of what the user wants from a business perspective",
   "target_entities": ["list of tables involved"],
+  "selected_tools": ["relevant tools from: query_database, insert_record, update_record, delete_record, get_schema, inspect_table, validate_sql"],
+  "resolved_entity": "identity or key details of the person/entity referenced from conversation history, or empty",
   "ambiguities": ["only missing business intent that the user must decide, or empty"]
 }}
 
 CRITICAL RULES:
 1. Natural business questions (such as "How is the company performing this month?", "Which departments are growing the fastest?", "Show me our highest-value customers", "Which products are underperforming?", "Find customers who haven't purchased recently", "Which areas of the business need attention?", "Give me a summary of this quarter’s sales") are clear analytical queries. Their intent is "read" and they have ZERO ambiguities.
-2. When a user asks to add or create something (e.g. "add the department called Digital Marketing"), the intent is "create".
-3. NEVER mark missing IDs, primary keys, codes (like dept_no, id), sequence values, or database formats as ambiguities. Missing technical keys are NOT ambiguities—the database/agent manages them autonomously.
-4. Only use "clarification" if the fundamental business meaning is genuinely missing (e.g., "delete the record" when no criteria or table is specified).
+2. CONVERSATION AWARENESS & ANAPHORA RESOLUTION:
+   - When the user request uses pronouns or anaphoric references (e.g., "he", "his", "she", "her", "they", "their", "it", "this person", "that employee", "the record"), resolve them directly against the entity established in previous turns or the conversation context.
+   - For attribute/detail continuations (e.g., "his title is AI engineer and salary is 50000", "set department to Marketing", "role is Lead Architect"):
+     * If previous turns were discussing, reading, or querying an existing person/entity, classify the intent as "update" and select ["update_record", "query_database", "validate_sql"].
+     * If previous turns were creating or adding a new person/entity and this message provides further properties or child records (e.g. titles or salaries for a newly added employee), classify as "create" (or "update" if the parent row was already inserted) and select ["insert_record", "update_record", "validate_sql"].
+     * Populate "resolved_entity" with the person's name, ID, or known attributes from the conversation.
+     * Target all tables needed to store those attributes (e.g. ["employees", "titles", "salaries"]).
+     * NEVER mark attribute continuations as "ambiguities" or "clarification" when the target entity was already established in the conversation.
+3. When a user explicitly asks to add or create something (e.g. "add the department called Digital Marketing"), the intent is "create".
+4. NEVER mark missing IDs, primary keys, codes (like dept_no, id), sequence values, or database formats as ambiguities. Missing technical keys are NOT ambiguities—the database/agent manages them autonomously.
+5. Only use "clarification" if the fundamental business meaning is genuinely missing and cannot be inferred from either the user request or conversation context (e.g., "delete the record" when no criteria, entity, or conversation context exists).
 """
 
 SQL_GENERATION_PROMPT = """\
@@ -64,8 +74,10 @@ Database schema and business context:
 User request: "{user_request}"
 Intent: {intent}
 
-Conversation summary:
+Conversation context & history:
 {conversation_summary}
+
+Resolved Target Entity: {resolved_entity}
 
 BUSINESS GOAL TRANSLATION GUIDELINES:
 Translate natural business inquiries into the appropriate tables, relationships, and SQL calculations:
@@ -82,8 +94,39 @@ Translate natural business inquiries into the appropriate tables, relationships,
    - Look for organizational anomalies: departments with lowest staffing, departments without assigned managers (e.g. `LEFT JOIN dept_manager ... WHERE emp_no IS NULL`), empty units, or highest disparity.
 6. Operational Additions (e.g., "Add a new Digital Marketing department"):
    - Autonomously generate primary keys/codes if required. Insert into the target table with descriptive values.
+7. Multi-Turn Continuations & Reference Resolution (e.g. "his title is AI engineer and salary is 50000"):
+   - Resolve "his", "her", "the employee", or "the record" to the specific entity established in the conversation history/summary (e.g. matching `emp_no` or employee name).
+   - Infer whether the schema requires updating the entity table directly or inserting/updating associated child tables (e.g., `titles(emp_no, title, from_date, to_date)`, `salaries(emp_no, salary, from_date, to_date)`).
+   - Generate one appropriate SQL statement or Common Table Expression (CTE) targeting the resolved entity.
+     Example for updating titles/salaries in normalized schemas:
+     ```sql
+     WITH upd_title AS (
+         INSERT INTO employees.titles (emp_no, title, from_date, to_date)
+         VALUES (<emp_no>, 'AI Engineer', CURRENT_DATE, '9999-01-01')
+     )
+     INSERT INTO employees.salaries (emp_no, salary, from_date, to_date)
+     VALUES (<emp_no>, 50000, CURRENT_DATE, '9999-01-01');
+     ```
+     Or if attributes reside on a single table:
+     ```sql
+     UPDATE employees.employee SET title = 'AI Engineer', salary = 50000 WHERE emp_no = <emp_no>;
+     ```
 
 TECHNICAL RULES:
+- STABLE PRIMARY KEY REUSE:
+  * When an entity's primary key (e.g. `emp_no = 10001` or `id = 'd001'`) has been resolved from prior turns or the conversation context (see `Resolved Target Entity`), ALWAYS generate subsequent UPDATE, DELETE, or child table INSERT operations using the stable primary key directly in the WHERE clause (e.g. `WHERE emp_no = 10001`).
+  * DO NOT repeatedly query or filter by text names (e.g. do NOT use `WHERE first_name = 'Sanoobar'`) once the primary key is resolved.
+- COMPARISON SEMANTICS & DIALECT HANDLING:
+  * For initial natural-language lookups on text attributes (e.g. names, departments), use case-insensitive matching appropriate for the dialect (e.g. PostgreSQL `ILIKE 'value'`, MySQL default `=`, SQLite `COLLATE NOCASE`).
+  * If the user explicitly asks for exact case or case-sensitive matching, generate exact matching (e.g. PostgreSQL `column = 'value'`, MySQL `BINARY column = 'value'` or `COLLATE utf8mb4_bin`).
+- STRICT ORDINARY CRUD SQL ENFORCEMENT:
+  * ONLY generate standard declarative CRUD SQL statements (SELECT, INSERT, UPDATE, DELETE).
+  * NEVER generate PostgreSQL procedural DO blocks (e.g. `DO $$ BEGIN ... END $$;`), PL/pgSQL, DECLARE, or EXECUTE blocks.
+  * If multiple insertions or updates are needed across related tables in normalized schemas, use standard SQL Common Table Expressions (CTEs like `WITH ... INSERT ...`), NEVER a procedural `DO $$` block.
+- CTE MUTATION CONCURRENCY SAFETY:
+  * In PostgreSQL, CTE sub-statements execute concurrently with the same snapshot and cannot affect the same row a second time.
+  * NEVER generate multiple modifying statements (UPDATE or DELETE) targeting the same row or table with overlapping WHERE predicates across CTE branches.
+  * Always combine multiple column changes on the same entity into a single UPDATE statement (e.g. `UPDATE t SET col1 = val1, col2 = val2 WHERE ...`).
 - Use ONLY tables and columns from the schema above.
 - PostgreSQL dialect.
 - For SELECT: ALWAYS include a LIMIT of at most 50 records (e.g. `LIMIT 50`). If pagination is requested (e.g. 'next 50', 'offset 50'), include `OFFSET <n> LIMIT 50`.

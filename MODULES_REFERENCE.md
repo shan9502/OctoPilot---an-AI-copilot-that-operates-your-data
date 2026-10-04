@@ -6,59 +6,72 @@ Comprehensive architectural guide and API/function reference for the **CRUD Auto
 
 ## Table of Contents
 
-1. [Architectural Overview](#architectural-overview)
-2. [Agent Subsystem](#1-agent-subsystem)
+1. [Architectural Overview](#1-architectural-overview)
+2. [Agent Subsystem](#2-agent-subsystem)
    - [Graph Orchestrator (`app/agent/graph.py`)](#appagentgraphpy)
    - [Agent Nodes (`app/agent/nodes.py`)](#appagentnodespy)
    - [Agent State (`app/agent/state.py`)](#appagentstatepy)
    - [Autonomous Runtime & Registry (`app/agent/runtime.py`)](#appagentruntimepy)
    - [Agent Observer & Flow Logger (`app/agent/observer.py`)](#appagentobserverpy)
    - [Prompts (`app/agent/prompts.py`)](#appagentpromptspy)
-3. [Tools & Capabilities Subsystem](#2-tools--capabilities-subsystem)
+3. [Tools & Capabilities Subsystem](#3-tools--capabilities-subsystem)
    - [Registered Tools (`app/agent/runtime.py`)](#registered-agent-tools)
+   - [Result Normalization Layer (`app/connectors/normalization.py`)](#appconnectorsnormalizationpy)
+   - [Comparison Semantics Layer (`app/capabilities/comparison.py`)](#appcapabilitiescomparisonpy)
    - [Read-and-Validate Safety Capability (`app/capabilities/safety.py`)](#appcapabilitiessafetypy)
    - [Database Capability (`app/capabilities/database.py`)](#appcapabilitiesdatabasepy)
    - [Schema Capability (`app/capabilities/schema.py`)](#appcapabilitiesschemapy)
    - [Database Connectors (`app/connectors/base.py`, `app/connectors/sql/postgresql.py`)](#database-connectors)
-4. [Guardrails, Safety & Policy Subsystem](#3-guardrails-safety--policy-subsystem)
+4. [Guardrails, Safety & Policy Subsystem](#4-guardrails-safety--policy-subsystem)
    - [Mandatory Read-Validate-Confirm-Execute Workflow](#mandatory-read--validate--confirm--execute-workflow)
    - [Policy Engine (`app/agent/runtime.py`)](#policy-engine)
    - [SQLGlot Query Validator (`app/execution/validator.py`)](#appexecutionvalidatorpy)
    - [Credential Security Store (`app/secrets.py`)](#appsecretspy)
    - [Error Hierarchy (`app/exceptions.py`)](#appexceptionspy)
-5. [Evaluation, Testing & Verification Subsystem](#4-evaluation-testing--verification-subsystem)
+5. [Evaluation, Testing & Verification Subsystem](#5-evaluation-testing--verification-subsystem)
    - [Active Test & Eval Suite (`tests/`)](#active-test--eval-suite)
-   - [Verification Mechanisms](#runtime-verification-mechanisms)
+   - [Runtime Verification Mechanisms](#runtime-verification-mechanisms)
    - [Evaluation Benchmark Plan](#evaluation-benchmark-plan)
-6. [Knowledge & Database Intelligence Subsystem](#5-knowledge--database-intelligence-subsystem)
+6. [Knowledge & Database Intelligence Subsystem](#6-knowledge--database-intelligence-subsystem)
+   - [Business Understanding & Domain Semantics (`app/knowledge/business_semantics.py`)](#appknowledgebusiness_semanticspy)
    - [Database Knowledge Service (`app/knowledge/service.py`)](#appknowledgeservicepy)
    - [Database Sync Service (`app/knowledge/sync.py`)](#appknowledgesyncpy)
    - [Schema Discovery Engine (`app/schema/discovery/engine.py`)](#appschemadiscoveryenginepy)
    - [Canonical Schema Models (`app/schema/models.py`)](#appschemamodelspy)
    - [Schema Formatting & Retrieval (`app/schema/formatter.py`, `app/schema/retrieval.py`)](#schema-formatting--retrieval)
-7. [Storage & Persistence Subsystem](#6-storage--persistence-subsystem)
+7. [Storage, Conversation & Persistence Subsystem](#7-storage-conversation--persistence-subsystem)
+   - [Conversation Continuity & Decisions (`app/conversation.py`)](#appconversationpy)
    - [SQLite Models (`app/storage/models.py`)](#appstoragemodelspy)
    - [Repositories (`app/storage/repositories.py`)](#appstoragerepositoriespy)
-8. [LLM Provider Subsystem](#7-llm-provider-subsystem)
+8. [LLM Provider Subsystem](#8-llm-provider-subsystem)
    - [Abstract Provider (`app/llm/base.py`)](#appllmbasepy)
+   - [Gemini Provider (`app/llm/gemini.py`)](#appllmgeminipy)
    - [Groq Provider (`app/llm/groq.py`)](#appllmgroqpy)
-9. [Application & API Orchestration](#8-application--api-orchestration)
+   - [Token Usage Tracking (`app/llm/tracker.py`)](#appllmtrackerpy)
+9. [Application & API Orchestration](#9-application--api-orchestration)
    - [FastAPI Main Application (`app/main.py`)](#appmainpy)
+   - [Structured Logging (`app/logging.py`)](#apploggingpy)
    - [Service Container (`app/services.py`)](#appservicespy)
    - [Configuration (`app/config.py`)](#appconfigpy)
    - [API Routes & Schemas (`app/api/`)](#api-routes--schemas)
-10. [Summary Index Table](#9-summary-index-table)
+10. [Frontend Subsystem (React, Vite & TypeScript)](#10-frontend-subsystem)
+    - [Frontend Architecture & Design System (`frontend/`)](#frontend-architecture--design-system)
+    - [Application Coordinator (`frontend/src/App.tsx`)](#application-coordinator-frontendsrcapptsx)
+    - [API Client Layer (`frontend/src/api.ts`)](#api-client-layer-frontendsrcapits)
+    - [TypeScript Domain Contracts (`frontend/src/types.ts`)](#typescript-domain-contracts-frontendsrctypests)
+    - [Component Ecosystem (`frontend/src/components/`)](#component-ecosystem)
+11. [Summary Index Table](#11-summary-index-table)
 
 ---
 
-## Architectural Overview
+## 1. Architectural Overview
 
-The application implements a safe, local, autonomous database assistant using a strict two-world model:
+The application implements a safe, local, autonomous database assistant using a strict two-world model with defense-in-depth safety, normalization, and business context:
 
 ```mermaid
 flowchart TD
-    subgraph Client["API Client"]
-        Req["User Request / Goal"]
+    subgraph Client["API Client / Frontend"]
+        Req["User Request / Business Inquiry"]
     end
 
     subgraph World2["World 2: Local Agent Intelligence Store (SQLite & Keyring)"]
@@ -66,50 +79,68 @@ flowchart TD
         MetaDB[("platform.db (SQLite)")]
         Profiles["Database Profiles"]
         GraphProj["Authoritative Entity/Rel Graph"]
+        Semantics["Business Semantics & Context Engine"]
         Inferences["Low-Confidence AI Inferences"]
         KnowledgeServ["DatabaseKnowledgeService"]
         RuntimeEngine["AutonomousRuntime / Router"]
+        ConvServ["ConversationService (Multi-Turn History)"]
         MetaDB --> Profiles & GraphProj & Inferences
         Profiles & GraphProj & Inferences --> KnowledgeServ
+        Semantics --> KnowledgeServ
     end
 
     subgraph AgentSubsystem["LangGraph Agent Runtime"]
         Assess["Runtime Assessment (Intent, Complexity, Risk)"]
-        Context["Context Builder (Schema, Skills, Tools)"]
+        Context["Context Builder (Schema, Semantics, Skills, Tools)"]
         Graph["Agent Workflow Graph"]
-        PolicyGate["Policy Gate (Approval Check)"]
-        SQLValidator["SQLGlot Validator"]
+        PolicyGate["Policy Gate (Safety & Approval Check)"]
+        SQLValidator["SQLGlot AST Validator"]
+        ReadValidate["Read & Validate Capability (Pre-Write Read)"]
     end
 
-    subgraph LLMSubsystem["LLM Provider (Groq)"]
-        Groq["openai/gpt-oss-120b"]
+    subgraph LLMSubsystem["LLM Provider (Groq / Gemini)"]
+        Model["LLM: qwen/qwen3.8-27b | gemini-2.5-flash"]
+        Tracker["TokenTracker (Per-turn & Cumulative)"]
+    end
+
+    subgraph NormalizationLayer["Connector & Normalization Boundary"]
+        NormEngine["normalize_rows() / QueryResult"]
+        SafeTypes["JSON-safe: ISO-8601, Decimal->Num, UUID, Safe Bytes, NULL"]
     end
 
     subgraph World1["World 1: Target Database (PostgreSQL)"]
         TargetDB[("Production / Target DB")]
     end
 
-    Req --> RuntimeEngine
+    Req --> ConvServ
+    ConvServ --> RuntimeEngine
     RuntimeEngine --> Assess & Context
-    KnowledgeServ -.-> Context
+    KnowledgeServ -. Context .-> Context
     Context --> Graph
-    Graph <--> Groq
+    Graph <--> Model
+    Model -. Usage .-> Tracker
     Graph --> SQLValidator
     Graph --> PolicyGate
-    PolicyGate -- Approved / Read --> TargetDB
+    PolicyGate -- Modifying SQL --> ReadValidate
+    ReadValidate -- Pre-read Query --> TargetDB
+    PolicyGate -- Clean Read --> TargetDB
     PolicyGate -- Destructive / DDL --> ApprovalHold["Require Explicit Human Approval"]
+    TargetDB --> NormalizationLayer
+    NormalizationLayer --> SafeTypes
+    SafeTypes --> Graph
     Sec -. Injected at runtime .-> TargetDB
 ```
 
 ### Core Design Boundaries
 1. **World 1 (Target Database)**: Holds authoritative application business data. It is never queried for exploratory rediscovery during chat requests.
-2. **World 2 (Local Platform SQLite Store)**: `data/platform.db` holds schema versions, relational graphs, entity projections, sync logs, and separate non-authoritative AI inferences.
-3. **Credential Boundary**: Passwords are never written to SQLite; they are persisted in the OS credential manager via `keyring` and ephemerally injected only when opening database connections.
-4. **Safety & Policy Gating**: Destructive queries (DELETE, multi-row UPDATE) and all DDL operations are intercepted by deterministic rules before hitting target databases.
+2. **World 2 (Local Platform SQLite Store)**: `data/platform.db` holds schema versions, relational graphs, entity projections, sync logs, conversations, approvals, and separate non-authoritative AI inferences.
+3. **Connector Normalization Boundary**: Raw database driver types (`date`, `datetime`, `Decimal`, `UUID`, `bytes`) are systematically transformed into standard JSON-safe and LLM-safe primitives at the connector exit boundary. Successful SQL executions are isolated from downstream persistence so audit logging issues never mask database query success.
+4. **Credential Boundary**: Passwords are never written to SQLite; they are persisted in the OS credential manager via `keyring` and ephemerally injected only when opening database connections.
+5. **Safety & Policy Gating**: Destructive queries (`DELETE`, multi-row `UPDATE`) and all DDL operations are intercepted by deterministic rules before hitting target databases, requiring mandatory pre-read validation and user confirmation.
 
 ---
 
-## 1. Agent Subsystem
+## 2. Agent Subsystem
 
 Located in `app/agent/`. Wires state, prompt generation, LLM reasoning, deterministic routing, and execution nodes.
 
@@ -118,53 +149,64 @@ Wires the workflow graph into a LangGraph `StateGraph`.
 
 - **`build_agent_graph(nodes: AgentNodes) -> StateGraph`**
   - Constructs the directed graph of agent execution nodes and conditional edges.
-  - Nodes: `get_schema`, `understand_intent`, `generate_sql`, `validate_sql`, `execute_sql`, `respond`, `handle_error`, `handle_clarification`, `handle_approval`.
+  - Nodes: `get_schema`, `understand_intent`, `generate_sql`, `validate_sql`, `read_and_validate`, `execute_sql`, `respond`, `handle_error`, `handle_clarification`, `handle_approval`, `handle_validation_findings`.
   - Entry point: `get_schema`.
 - **`compile_agent_graph(nodes: AgentNodes) -> CompiledStateGraph`**
   - Invokes `build_agent_graph(nodes).compile()`, producing an executable graph runner.
-- **`_route_after_schema(state: AgentState) -> str`**
-  - Conditional edge: routes to `handle_error` if `error` exists; otherwise `understand_intent`.
-- **`_route_after_intent(state: AgentState) -> str`**
-  - Conditional edge: routes to `handle_clarification` if intent is `"clarification"`, `handle_error` on failure, or `generate_sql`.
-- **`_route_after_generation(state: AgentState) -> str`**
-  - Conditional edge: routes to `validate_sql` if SQL is present; otherwise `handle_error`.
-- **`_route_after_validation(state: AgentState) -> str`**
-  - Conditional edge: blocks execution if invalid; routes to `handle_approval` if `route == "approval"` or `requires_confirmation == True`; routes to `execute_sql` only when validated and safe.
+- **Routing Functions**:
+  - `_route_after_schema(state: AgentState) -> str`: Routes to `handle_error` if `error` exists; otherwise `understand_intent`.
+  - `_route_after_intent(state: AgentState) -> str`: Routes to `handle_clarification` if intent is `"clarification"`, `handle_error` on failure, or `generate_sql`.
+  - `_route_after_generation(state: AgentState) -> str`: Routes to `validate_sql` if SQL is present; otherwise `handle_error`.
+  - `_route_after_validation(state: AgentState) -> str`: Routes modifying operations (`UPDATE`, `DELETE`, `CTE`) to `read_and_validate`; routes approval-required operations to `handle_approval`; routes safe read queries directly to `execute_sql`. If validation fails, routes to `generate_sql` for repair (up to `max_repair_attempts`).
+  - `_route_after_read_and_validate(state: AgentState) -> str`: 
+    - If `has_validation_blockers` is `True` (e.g. `CONFIRMED_OVERLAP`, zero records found, foreign key blockers): routes to `handle_validation_findings → END`. Zero execution occurs.
+    - If `requires_confirmation` is `True` or `overlap_status == "UNKNOWN"` or modifying operation: routes to `handle_approval → END`. Zero execution occurs on the initial turn; prompts user for explicit confirmation.
+    - Otherwise (safe, non-modifying): routes to `execute_sql`.
 
 ### `app/agent/nodes.py`
-Contains the stateful node implementation class.
+Contains the stateful node implementation class and verified result formatters.
 
+- **Helper Function `format_verified_result(columns, rows, rows_affected=0, intent="") -> str`**
+  - Renders verified database results cleanly when LLM response generation fails or when returning deterministic verification results.
+  - Formats single records as clean key-value bullet lists.
+  - Formats multi-record outputs as markdown tables with column headers and dividers.
 - **Class `AgentNodes`**
-  - Stateful node collection injected with `LLMProvider`, `SchemaCapability`, `DatabaseCapability`, `DatabaseConnector`, and `SQLValidator`.
-  - **`get_schema_context(state: AgentState) -> dict[str, Any]`**
-    - Retrieves schema text matching `connection_id` and `user_request` without rediscovering the target DB.
-  - **`understand_intent(state: AgentState) -> dict[str, Any]`**
-    - LLM structured classification of user intent (`read`, `create`, `update`, `delete`, `clarification`), entities, and ambiguities using `IntentResponse` schema.
-  - **`generate_sql(state: AgentState) -> dict[str, Any]`**
-    - Calls LLM with dialect rules and schema context to produce structured `SQLResponse` (`sql`, `explanation`, `tables_used`).
-  - **`validate_sql(state: AgentState) -> dict[str, Any]`**
-    - Deterministic parsing and policy check using `SQLValidator`. Validates tables, syntax, dangerous statements, and sets `requires_confirmation`.
-  - **`execute_sql(state: AgentState) -> dict[str, Any]`**
-    - Invokes `DatabaseCapability.execute_query` to run validated SQL on the target database connector and logs the execution record.
-  - **`generate_response(state: AgentState) -> dict[str, Any]`**
-    - Summarizes execution output (rows returned, rows affected, or error) into user-friendly natural language.
-  - **`handle_error(state: AgentState) -> dict[str, Any]`**
-    - Formats system or query execution errors into a clean user response.
-  - **`handle_clarification(state: AgentState) -> dict[str, Any]`**
-    - Prompts user to clarify ambiguous requests before generating any SQL.
-  - **`handle_approval(state: AgentState) -> dict[str, Any]`**
-    - Halts execution for safety-gated or destructive queries, returning proposed SQL and confirmation reason for human review.
+  - Stateful node collection injected with `LLMProvider`, `SchemaCapability`, `DatabaseCapability`, `DatabaseConnector`, `SQLValidator`, and `ReadAndValidateCapability`.
+  - **`get_schema_context(state: AgentState) -> dict[str, Any]`**: Retrieves schema and business context text matching `connection_id` and `user_request` without rediscovering the target DB.
+  - **`understand_intent(state: AgentState) -> dict[str, Any]`**: LLM structured classification of user intent (`read`, `create`, `update`, `delete`, `clarification`), entities, and ambiguities using `IntentResponse` schema.
+  - **`generate_sql(state: AgentState) -> dict[str, Any]`**: Calls LLM with dialect rules, business context, and schema context to produce structured `SQLResponse` (`sql`, `explanation`, `tables_used`).
+  - **`validate_sql(state: AgentState) -> dict[str, Any]`**: Deterministic parsing and policy check using `SQLValidator`. Validates tables, syntax, dangerous statements, and sets `requires_confirmation`. Rejects static `CONFIRMED_OVERLAP` conflicting CTE branches.
+  - **`read_and_validate(state: AgentState) -> dict[str, Any]`**: Mandatory Read Before Write, AST disjointness proof, and dependency impact analysis for modifying operations. Queries live data, computes `OverlapStatus`, and populates `safety_report`.
+  - **`execute_sql(state: AgentState) -> dict[str, Any]`**:
+    - **Defense-in-Depth Safety Enforcement**: Prior to invoking connector, asserts:
+      1. `not has_validation_blockers` (blocks execution if safety blockers or `CONFIRMED_OVERLAP` exist).
+      2. `validation_valid` (blocks execution if SQL failed validation).
+      3. `requires_confirmation → confirmed is True` (blocks execution if user confirmation was required but not confirmed).
+    - Executes validated SQL via `DatabaseCapability.execute_query`.
+    - Logs raw execution output via `observer.log_raw_execution` and normalized results via `observer.log_normalized_result`.
+    - Updates state with `execution_result`, `raw_execution_result`, and `normalized_result`.
+    - Preserves `tool_error` separately if execution fails.
+    - Runs post-execution safety verification when `safety_report` exists.
+  - **`generate_response(state: AgentState) -> dict[str, Any]`**:
+    - Synthesizes execution output into a natural, human, conversational response without robotic section headers.
+    - If LLM response generation encounters an error or timeout on a successful query, it returns the verified database results directly via `format_verified_result` and records `llm_error` and `response_generation_error` separately.
+  - **`handle_error(state: AgentState) -> dict[str, Any]`**: Formats system or query execution errors into a clean user response, preserving `tool_error`.
+  - **`handle_clarification(state: AgentState) -> dict[str, Any]`**: Prompts user to clarify ambiguous business requests before generating any SQL.
+  - **`handle_approval(state: AgentState) -> dict[str, Any]`**: Halts execution for safety-gated or destructive queries, returning proposed SQL and confirmation reason for human review.
+  - **`handle_validation_findings(state: AgentState) -> dict[str, Any]`**: Explains pre-write safety blockers conversationally without technical error traces.
 
 ### `app/agent/state.py`
 Defines the state envelope passed through LangGraph nodes.
 
 - **Class `AgentState(TypedDict, total=False)`**
-  - **Inputs**: `connection_id`, `user_request`, `goal`, `constraints`
+  - **Inputs**: `trace_id`, `connection_id`, `user_request`, `goal`, `conversation_summary`, `constraints`
   - **Assessment**: `intent`, `intent_details`, `complexity` (`simple`, `medium`, `complex`), `risk` (`safe`, `moderate`, `high`, `critical`), `route` (`direct`, `planned`, `autonomous`, `approval`)
   - **Knowledge Context**: `schema_context`, `context`, `available_capabilities`, `selected_skills`, `selected_tools`, `memory`
   - **Plan & Execution**: `plan`, `current_step`, `actions`, `observations`, `approval`
-  - **SQL & Safety**: `generated_sql`, `sql_explanation`, `tables_used`, `validation_valid`, `validation_errors`, `validation_warnings`, `requires_confirmation`, `confirmation_reason`
-  - **Results & Diagnostics**: `execution_result`, `execution_id`, `verification_result`, `final_response`, `final_answer`, `error`, `retry_count`, `replan_count`, `tool_calls`
+  - **SQL & Safety**: `generated_sql`, `sql_explanation`, `tables_used`, `validation_valid`, `validation_errors`, `validation_warnings`, `requires_confirmation`, `confirmation_reason`, `safety_report`, `has_validation_blockers`
+  - **Execution & Normalization**: `execution_result`, `raw_execution_result`, `normalized_result`, `execution_id`, `verification_result`
+  - **Response & Communication**: `final_response`, `final_answer`, `response_generation_error`
+  - **Errors & Control**: `error`, `tool_error`, `llm_error`, `retry_count`, `repair_attempt`, `max_repair_attempts`, `replan_count`, `tool_calls`
 
 ### `app/agent/runtime.py`
 Provides deterministic, LLM-independent goal assessment, complexity estimation, safety gating, and registries.
@@ -182,7 +224,7 @@ Provides deterministic, LLM-independent goal assessment, complexity estimation, 
 - **Registries & Engines**:
   - `ModelRegistry`: Manages role-based model configurations (`FAST_MODEL`, `REASONING_MODEL`, `PLANNING_MODEL`, etc.).
   - `SkillRegistry` / `ToolRegistry`: Keyword-based capability retrieval registry for matching skills and tools to goals.
-  - `PolicyEngine`: Assesses risk deterministically (e.g., blocks DDL as `CRITICAL`, routes `DELETE` to approval).
+  - `PolicyEngine`: Assesses risk deterministically (blocks DDL as `CRITICAL`, routes `DELETE` to approval).
   - `AgentRouter`: Maps `(Complexity, Risk, ApprovalRequired)` into runtime `Route`.
   - `AutonomousRuntime`: Main entry for goal evaluation (`assess(goal)`) and local context packaging (`build_context(connection_id, goal)`).
   - `default_skill_registry() -> SkillRegistry`: Pre-populates default skills (`read_records`, `create_record`, `update_records`, `delete_records`, `schema_analysis`, `data_cleanup`).
@@ -192,43 +234,52 @@ Provides deterministic, LLM-independent goal assessment, complexity estimation, 
 Concise, structured lifecycle observer and terminal logger for real-time monitoring of the agent flow.
 
 - **Class `AgentEvent`**:
-  - `category`: Lifecycle badge (`REQUEST`, `ROUTER`, `SKILL`, `STATE`, `TRANSITION`, `MODEL`, `VALIDATOR`, `TOOL`, `SAFETY`, `CONFIRM`, `DATABASE`, `VERIFY`, `RETRY`, `ERROR`, `STATUS`).
+  - `category`: Lifecycle badge (`REQUEST`, `ROUTER`, `SKILL`, `STATE`, `TRANSITION`, `MODEL`, `VALIDATOR`, `REPAIR`, `TOOL`, `SAFETY`, `CONFIRM`, `DATABASE`, `RAW_EXEC`, `NORMALIZED`, `VERIFY`, `RESPONSE_ERR`, `RETRY`, `ERROR`, `STATUS`).
   - `trace_id`: Correlated 8-character transaction ID matching the request lifecycle.
-  - `event`: Event verb (`received`, `decision`, `selected`, `step`, `route`, `call`, `assessment`, `execute`, `completed`, etc.).
-  - `attributes`: Structured key-value telemetry (e.g. `latency_ms`, `tokens`, `pre_read`, `safe`, `rows_affected`).
+  - `event`: Event verb (`received`, `decision`, `selected`, `step`, `route`, `call`, `validation_failed`, `assessment`, `execute`, `result`, `llm_failed`, `completed`, etc.).
+  - `attributes`: Structured key-value telemetry (e.g. `latency_ms`, `tokens`, `repair_attempt`, `pre_read`, `safe`, `rows_affected`, `cols`, `row_count`).
   - `to_log_line() -> str`: Formats events into column-aligned single-line terminal logs suitable for Docker/Kubernetes container monitoring.
   - `to_otel_record() -> dict[str, Any]`: Formats events matching the OpenTelemetry LogRecord data model.
 - **Class `AgentObserver`**:
   - `log_request(conn_id, conv_id, message, trace_id)`: Summarizes user request without leaking full or sensitive payloads.
   - `log_routing(intent, complexity, risk, route, trace_id)`: Logs deterministic routing and policy decisions.
   - `log_skills(skills, tools, trace_id)`: Logs selected capabilities and tools.
-  - `log_state(node, iter, trace_id, **details)`: Logs node entry and step execution.
+  - `log_state(node, iter, trace_id, **details)`: Logs node entry and step execution (including `repair_attempt`).
   - `log_transition(from_node, to_node, reason, trace_id)`: Logs conditional edge evaluations.
   - `log_model_call(provider, model, call_type, latency_ms, status, tokens, error, trace_id)`: Logs AI model selection, latency, token usage, and status.
   - `log_tool(tool, action, target, duration_ms, status, trace_id)`: Logs tool invocations.
   - `log_validation(valid, operation, tables, errors, trace_id)`: Logs SQLGlot AST validation decisions.
+  - `log_repair(attempt, max_attempts, errors, trace_id)`: Logs bounded SQL validation repair attempts (`repair_attempt=1/2/...`).
   - `log_safety(operation, target_table, pre_read_count, dependent_count, risk, is_safe, blockers, trace_id)`: Logs pre-write verification and blocker detections.
   - `log_database(conn_id, operation, target_table, rows_affected, duration_ms, status, error, trace_id)`: Logs database queries.
+  - `log_raw_execution(connection_id, row_count, columns, raw_rows, trace_id)`: Logs raw execution output returned directly by connector before normalization.
+  - `log_normalized_result(connection_id, row_count, columns, rows, trace_id)`: Logs normalized JSON-safe / LLM-safe execution result.
+  - `log_response_error(error_type, message, fallback_used, trace_id)`: Logs LLM response generation failure separately from database or tool errors.
   - `log_verification(operation, expected, actual, verified, status, error, trace_id)`: Logs post-execution state verification.
   - `log_confirmation(approval_id, decision, trace_id)`: Logs user confirmation and cancellation decisions.
   - `log_retry(node, attempt, max_attempts, reason, trace_id)`: Logs transient error retries.
   - `log_error(node, error_type, message, trace_id)`: Logs execution failures.
   - `log_status(status, duration_ms, trace_id, **details)`: Logs final lifecycle completion status.
   - `add_listener(fn)`: Registers external listeners or OpenTelemetry exporters.
-- **Context Variable `current_trace_id`**:
-  - Context-local correlation ID propagating across async and sync framework boundaries.
+- **Context Variable `current_trace_id`**: Context-local correlation ID propagating across async and sync framework boundaries.
 
 ### `app/agent/prompts.py`
 Centralized LLM prompt templates:
-- `SYSTEM_PROMPT`: Base persona, SQL dialects (PostgreSQL), rules (no DDL, limit queries, parameterization).
+- `SYSTEM_PROMPT`: Base persona, executive business partner guidelines, conversational tone rules, anti-robotic header prohibitions, autonomous ID management.
 - `INTENT_PROMPT`: JSON classification prompt for user intent and ambiguity identification.
-- `SQL_GENERATION_PROMPT`: Instructs query generation strictly conforming to provided schema.
-- `RESPONSE_PROMPT`: Natural language response synthesis from SQL execution outputs.
+- `SQL_GENERATION_PROMPT`: Business goal translation rules (Performance, Growth, High-Value, Underperformance, Health Checks, Additions) strictly conforming to provided schema.
+- `RESPONSE_PROMPT`: Natural language response synthesis from SQL execution outputs:
+  - **Natural & Human Tone**: Conversational flow without template section headers.
+  - **Dynamic Length**: Concise answers for simple questions; strategic breakdowns for complex analysis.
+  - **Business-First Perspective**: Real-world business entities instead of technical database jargon.
+  - **Strict Factuality & Error Reporting (Rule 6)**: Strictly forbids inventing or speculating technical errors (e.g. "technical hiccup" or "date formatting issue") unless that exact error explicitly appears in the Result data.
+- `APPROVAL_PROMPT`: Polite, clear confirmation generator for safety-gated operations.
+- `VALIDATION_FINDINGS_PROMPT`: Explains pre-write safety blockers conversationally.
 - `CLARIFICATION_PROMPT`: Ambiguity resolution question generator.
 
 ---
 
-## 2. Tools & Capabilities Subsystem
+## 3. Tools & Capabilities Subsystem
 
 ### Registered Agent Tools
 The agent accesses database capabilities through tools defined in `app/agent/runtime.py`:
@@ -243,41 +294,116 @@ The agent accesses database capabilities through tools defined in `app/agent/run
 | `delete_record` | `HIGH` | Executes approved DELETE statements | `DatabaseCapability.execute_query` |
 | `validate_sql` | `SAFE` | Validates SQL syntax, schema, and safety | `SQLValidator.validate` |
 
-### `app/capabilities/safety.py`
-Dedicated **Read & Validate** capability executing the mandatory pre-write and post-write safety verification workflow.
+### `app/connectors/normalization.py`
+Dedicated result-normalization layer ensuring all database results are converted into JSON-safe, LLM-safe representations before crossing the connector boundary into capabilities, repositories, agent nodes, or API serialization.
 
+- **`normalize_value(val: Any) -> Any`**:
+  - `datetime.date`, `datetime.datetime`, `datetime.time` → ISO-8601 string (`.isoformat()`).
+  - `datetime.timedelta` → standard string representation.
+  - `Decimal` → `int` if whole number (`val % 1 == 0`), `float` if fractional, `None` if NaN/Inf.
+  - `uuid.UUID` → canonical string (`str(val)`).
+  - `bytes`, `bytearray`, `memoryview` → decoded UTF-8 string if valid text; otherwise hex-encoded string (`\x...`).
+  - `None` → `None` (`null` in JSON).
+  - `dict` → recursively normalized dictionary with string keys.
+  - `list`, `tuple`, `set`, `frozenset` → recursively normalized list.
+  - Unknown/custom database types → `.isoformat()` if callable, or verified JSON serializable, or `str()` fallback.
+- **`normalize_row(row: dict[str, Any]) -> dict[str, Any]`**: Normalizes a single database row mapping.
+- **`normalize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]`**: Normalizes an array of database records.
+
+### `app/capabilities/comparison.py`
+Database-agnostic comparison semantics layer providing cross-engine abstraction for text equality, case-folding, accent-insensitivity, pattern matching, and entity primary key resolution.
+
+- **Enum `ComparisonSemantics(str, Enum)`**:
+  - `EXACT`: Case-sensitive, accent-sensitive match.
+  - `CASE_INSENSITIVE`: Case-insensitive match according to dialect collation/operators.
+  - `ACCENT_INSENSITIVE`: Accent/diacritic-insensitive match.
+  - `CONTAINS`: Substring search.
+  - `STARTS_WITH`: Prefix search.
+  - `ENDS_WITH`: Suffix search.
+- **Enum `ComparisonOperator(str, Enum)`**:
+  - `EQUALS`, `NOT_EQUALS`, `CONTAINS`, `STARTS_WITH`, `ENDS_WITH`, `IN`.
+- **Dataclass `SemanticComparison`**:
+  - Encapsulates comparison intent: `column`, `operator`, `value`, `comparison_semantics`, `collation`, `entity_pk`. Includes `to_dict()` and `from_dict()`.
+- **Class `DialectComparisonCompiler`**:
+  - Compiles `SemanticComparison` into dialect-specific SQL predicates across supported database engines:
+    - **PostgreSQL**: `ILIKE` for case-insensitive equality; `unaccent(col) ILIKE unaccent(val)` for accent-insensitivity; standard `=` for exact.
+    - **MySQL**: Standard `=` for case-insensitive (under default `_ci` collation); `COLLATE utf8mb4_bin =` for exact; `COLLATE utf8mb4_0900_ai_ci =` for accent-insensitive.
+    - **SQLite**: `col = val COLLATE NOCASE` for case-insensitive; standard `=` for exact; `INSTR(col, val) > 0` for exact substring.
+    - **SQL Server (T-SQL)**: `col COLLATE Latin1_General_CI_AS = val` for case-insensitive; `col COLLATE Latin1_General_CS_AS = val` for exact; `col COLLATE Latin1_General_CI_AI = val` for accent-insensitive.
+    - **Oracle**: `NLSSORT(col, 'NLS_SORT = BINARY_CI') = NLSSORT(val, ...)` for case-insensitive; `NLSSORT(..., 'NLS_SORT = BINARY_AI')` for accent-insensitive; standard `=` for exact.
+    - **Primary Key Bypass**: When `entity_pk` is provided, compiles directly to `col = <pk>` across all dialects without string comparison.
+- **Function `infer_comparison_semantics(user_request, column, value, field_metadata) -> ComparisonSemantics`**:
+  - Infers comparison semantics based on user intent keywords (exact case, case-sensitive, accent-insensitive, starts with, etc.) and column collation metadata, defaulting to `CASE_INSENSITIVE` for natural-language lookups.
+- **Function `extract_entity_primary_key(resolved_entity) -> tuple[str, Any] | None`**:
+  - Extracts stable primary key identifiers (e.g. `emp_no: 10001`, `id: d009`) from conversation-resolved entity context.
+- **Function `compile_comparison(column, value, operator, semantics, dialect, collation, entity_pk) -> str`**:
+  - High-level compilation helper. Also exposed natively on `DatabaseConnector.compile_comparison()` and `DatabaseCapability.compile_comparison()`.
+
+### `app/capabilities/safety.py`
+Dedicated **Read & Validate** capability executing the mandatory pre-write and state-based post-write safety verification workflow.
+
+- **Class `MutationTarget`**
+  - Represents discrete mutation operations across root queries and CTE branches:
+    - `operation: str`: `"INSERT"`, `"UPDATE"`, or `"DELETE"`.
+    - `table: str`: Target table name (e.g. `salaries`, `employees.department`).
+    - `where_clause: str`: Filter predicate for targeting.
+    - `set_clauses: dict[str, str]`: Updated column name to new literal/expression mapping.
+    - `columns: list[str]`: Target column names for INSERT.
+    - `values: list[list[str]]`: Matrix of inserted value expressions.
+- **Function `extract_mutations(sql: str, dialect="postgres") -> list[MutationTarget]`**
+  - Walks the SQLGlot AST (`find_all(exp.Update)`, `find_all(exp.Insert)`, `find_all(exp.Delete)`) across main statements and nested CTE branches (`WITH ...`).
 - **Class `SafetyImpactReport`**
   - Canonical impact assessment report returned before permitting modifications:
     - `affected_records: list[dict[str, Any]]`: Pre-read rows matching the query criteria.
-    - `affected_count: int`: Number of target rows identified in the database.
+    - `affected_count: int`: Number of target rows identified in the database across all modifying operations.
     - `dependent_records: dict[str, int]`: Counts of child rows in dependent tables referencing target records.
     - `constraints: list[str]`: Active foreign keys, unique constraints, and schema rules.
-    - `potential_side_effects: list[str]`: Cascade risks, orphaned data risks, or performance warnings.
-    - `validation_errors: list[str]`: Blocker issues (e.g., 0 records found, missing WHERE clause, foreign key violations).
-    - `risk_assessment: str`: `"safe"`, `"moderate"`, or `"blocked"`.
+    - `potential_side_effects: list[str]`: Cascade risks, orphaned data risks, multi-branch mutation warnings, or performance warnings.
+    - `validation_errors: list[str]`: Blocker issues (e.g., 0 records found, missing WHERE clause, foreign key violations, conflicting CTE mutation targets).
+    - `risk_assessment: str`: `"safe"`, `"moderate"`, `"high"`, or `"blocked"`.
     - `is_safe_to_proceed: bool`: Set to `False` if any blocking condition exists.
+    - `has_overlapping_mutations: bool`: Flag indicating whether multiple modifying CTE branches target the same physical row(s) or have unproven overlap status.
+    - `overlapping_mutation_details: list[dict[str, Any]]`: Structured diagnostics of conflicting operations, target tables, overlapping counts, and WHERE predicates.
+    - `overlap_status: str`: Tri-state classification from `OverlapStatus`:
+      - `NONE`: No concurrent mutations on the same target table.
+      - `CONFIRMED_OVERLAP`: Statically identical criteria or dynamically confirmed intersection (`overlap_count > 0`). Modifying the same row multiple times in one statement fails in PostgreSQL; blocked if `reject_overlapping_mutations=True`.
+      - `PROVABLY_DISJOINT`: Statically proven disjoint by AST satisfiability (e.g., mutually exclusive constants `emp_no = 1` vs `emp_no = 2`, disjoint `IN` sets, contradictory nullability, or opposite numeric/date ranges). Guaranteed collision-free across all database states without needing dynamic queries.
+      - `UNKNOWN`: Syntactically distinct predicates that cannot be statically proven disjoint (e.g., subqueries, functions, complex expressions, nullable column interactions, or `UPDATE ... FROM` joins). Observing `overlap_count == 0` in the current database snapshot does NOT guarantee disjointness across states. Requires explicit human confirmation with `risk_assessment = "high"`, or halts execution when `block_unknown_overlap=True`.
+    - `overlap_reason: str`: Diagnostic rationale for the assigned overlap status.
 - **Class `ReadAndValidateCapability`**
-  - `__init__(dialect="postgres")`
-  - **`analyze_and_read(connector, connection_id, sql, schema=None) -> SafetyImpactReport`**
-    - Parses SQL AST using SQLGlot to extract target table and `WHERE` predicates.
-    - **Read Before Write**: Executes `SELECT count(*)` and pre-read `SELECT` on the live database to confirm target rows exist.
-    - **Dependency & Impact Analysis**: Inspects schema foreign keys pointing to the target table; if `DELETE`, inspects child tables (`IN (pk_keys)`) to detect blocking foreign-key constraints.
-    - Flags blockers (`0` records found, missing `WHERE` clause, child row references) and sets `is_safe_to_proceed = False`.
-  - **`verify_execution(connector, sql, pre_report, execution_result) -> dict[str, Any]`**
-    - Verifies actual affected rows match `pre_report.affected_count`.
-    - For `DELETE` queries, runs post-execution verification to ensure remaining row count is `0`.
-    - Returns structured diagnostic reporting without blind retries.
+  - `__init__(dialect="postgres", reject_overlapping_mutations=True, block_unknown_overlap=False)`
+  - **`extract_mutations(sql: str) -> list[MutationTarget]`**: Capability-level wrapper for AST mutation extraction.
+  - **`prove_predicates_disjoint(w1: str, w2: str) -> tuple[bool, str]`**: Evaluates AST boolean satisfiability across DNF disjuncts, conjuncts, alias-invariant column comparisons, literal sets, and nullability constraints.
+  - **`analyze_and_read(connector, connection_id, sql, schema=None, reject_overlapping_mutations=None, block_unknown_overlap=None) -> SafetyImpactReport`**:
+    - Discovers all modifying mutations across root statements and CTEs.
+    - **Read Before Write**: Executes `SELECT count(*)` and pre-read `SELECT` on the live database for each target table to confirm rows exist.
+    - **Dependency & Impact Analysis**: Inspects schema foreign keys pointing to each target table; if `DELETE`, inspects child tables (`IN (pk_keys)`) to detect blocking foreign-key constraints.
+    - **Tri-State CTE Overlap Classification**:
+      1. **Static Equality / Unconstrained**: Identical predicates or missing WHERE clauses immediately yield `CONFIRMED_OVERLAP` (blocked).
+      2. **AST Disjointness Prover**: Checks if AST satisfiability proves predicates disjoint. If disjoint, yields `PROVABLY_DISJOINT`.
+      3. **Dynamic Snapshot Pre-Read**: If not provably disjoint, executes dynamic intersection query `SELECT count(*) AS overlap_count FROM <table> WHERE (<p1>) AND (<p2>)`:
+         - If `overlap_count > 0`: Yields `CONFIRMED_OVERLAP` (blocked when `reject_overlapping_mutations=True`).
+         - If `overlap_count == 0` or query fails: Yields `UNKNOWN`. Never assumes safety from a zero-row snapshot. Escalates risk to `high` requiring confirmation, or blocks execution if `block_unknown_overlap=True`.
+    - Flags blockers (`0` records found, missing `WHERE` clause, child row references, or confirmed/unknown overlapping CTE mutations) and sets `is_safe_to_proceed = False`.
+  - **`verify_execution(connector, sql, pre_report=None, execution_result=None) -> dict[str, Any]`**:
+    - **State-Based Verification**: For every mutation, derives affected entity keys and targeted verification conditions:
+      - **UPDATE**: Executes `SELECT count(*) FROM <table> WHERE <retained_keys> AND <set_conditions>` confirming updated values exist in live database state. Preserves PostgreSQL `FROM` and `JOIN` clauses.
+      - **INSERT**: Executes `SELECT count(*) FROM <table> WHERE <inserted_col_values>` confirming newly inserted records exist. For `INSERT ... SELECT`, inspects literal projections or inherited CTE filters while safeguarding against unconstrained table scans.
+      - **DELETE**: Executes `SELECT count(*) FROM <table> WHERE <where_clause>` asserting remaining count equals 0.
+    - **Multi-Table CTE Aggregation & Branch Identity**: Eliminates PostgreSQL driver `rowcount` truncation (where outer statement rowcount masks inner CTE mutations) by summing verified records across all modified tables while indexing per-branch results (`salaries (update #1)`, `salaries (insert #2)`).
+    - Returns structured diagnostic reporting including `verified_tables` breakdown and error diagnoses.
 
 ### `app/capabilities/database.py`
 High-level execution operations decoupled from agent framework.
 
 - **Class `DatabaseCapability`**
   - `__init__(execution_repo, query_timeout=30, max_result_rows=1000, require_confirmation=True)`
-  - **`execute_query(connector, connection_id, sql, user_request=None, confirmed=False) -> dict[str, Any]`**
+  - **`execute_query(connector, connection_id, sql, user_request=None, confirmed=False) -> dict[str, Any]`**:
     - Creates an execution audit record in platform storage.
     - Executes SQL via `connector.execute(sql, timeout, max_rows)`.
-    - Updates execution record with elapsed duration, row counts, and status (`success` or `error`).
-  - **`execute_with_verification(connector, connection_id, sql, user_request=None, verification_sql=None) -> dict[str, Any]`**
+    - **Success Isolation**: Wraps `self._repo.complete()` in protected error handling so repository audit serialization issues never fail a successful SQL execution.
+    - Returns structured dictionary: `execution_id`, `status`, `columns`, `rows` (normalized), `raw_rows` (unnormalized), `row_count`, `rows_affected`, `has_more`, `pagination`, `duration_ms`, `error`.
+  - **`execute_with_verification(connector, connection_id, sql, user_request=None, verification_sql=None) -> dict[str, Any]`**:
     - Executes a write query, then immediately runs a follow-up verification query (e.g., SELECT) to confirm database state changes.
 
 ### `app/capabilities/schema.py`
@@ -295,7 +421,9 @@ High-level schema operations and business metadata enrichment.
 Located in `app/connectors/`.
 
 - **`app/connectors/base.py`**
-  - **Class `QueryResult`**: Dataclass with `columns`, `rows`, `row_count`, `rows_affected`, `duration_ms`, `error`.
+  - **Class `QueryResult`**:
+    - Dataclass with `columns`, `rows`, `raw_rows`, `row_count`, `rows_affected`, `duration_ms`, `error`.
+    - **`__post_init__()`**: Automatically copies `rows` into `raw_rows` if unset, and normalizes `rows` via `normalize_rows()` so results leaving any connector are guaranteed JSON-safe and LLM-safe.
   - **Class `DatabaseConnector(ABC)`**:
     - `connect(connection_metadata: dict)`
     - `disconnect()`
@@ -308,12 +436,13 @@ Located in `app/connectors/`.
   - **Class `PostgreSQLConnector(DatabaseConnector)`**:
     - Connects via SQLAlchemy engine with `psycopg2`.
     - Handles statement timeouts (`SET LOCAL statement_timeout`).
+    - Executes SQL, extracts row mapping, runs `normalize_rows(raw_rows)`, and returns `QueryResult` containing both `rows` and `raw_rows`.
     - Introspects `information_schema` and `pg_catalog` across namespaces for tables, columns, indexes, and foreign keys.
     - Normalizes PostgreSQL native types into canonical `FieldType`.
 
 ---
 
-## 3. Guardrails, Safety & Policy Subsystem
+## 4. Guardrails, Safety & Policy Subsystem
 
 The architecture implements defense-in-depth safety layers to guarantee that generated SQL cannot harm target databases.
 
@@ -370,7 +499,7 @@ For every `UPDATE`, `PATCH`, or `DELETE` operation, the system enforces a non-by
 Located in `app/agent/runtime.py`.
 
 - **Class `PolicyEngine`**
-  - **`assess(intent: str, *, estimated_rows: int | None = None) -> tuple[Risk, bool, str]`**
+  - **`assess(intent: str, *, estimated_rows: int | None = None) -> tuple[Risk, bool, str]`**:
     - Returns `(RiskLevel, RequiresApproval, PolicyReason)`.
     - `schema_change` / `ddl`: Evaluated as `Risk.CRITICAL`, `approval=False` (hard-blocked).
     - `delete`: Evaluated as `Risk.HIGH`, `approval=True` (always requires approval).
@@ -384,14 +513,17 @@ Deterministic AST validation powered by SQLGlot.
 - **Class `ValidationResult`**
   - Fields: `valid`, `sql`, `normalized_sql`, `operation`, `tables_referenced`, `warnings`, `errors`, `requires_confirmation`, `confirmation_reason`.
 - **Class `SQLValidator`**
-  - `__init__(dialect="postgres")`
-  - **`validate(sql: str, schema: DatabaseSchema | None = None, allow_multiple_statements=False, max_result_rows=1000) -> ValidationResult`**
+  - `__init__(dialect="postgres", reject_overlapping_mutations=True)`
+  - **`validate(sql: str, schema: DatabaseSchema | None = None, allow_multiple_statements=False, max_result_rows=1000, reject_overlapping_mutations=None) -> ValidationResult`**:
     - Parses SQL AST using `sqlglot.parse`.
+    - Pre-parse rejects procedural PL/pgSQL `DO $$` blocks and non-CRUD commands.
     - Rejects multiple statements to prevent stacked query injection attacks.
-    - Classifies statement type (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `OTHER`).
+    - Classifies statement type (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CTE`, `OTHER`), correctly identifying modifying CTE operations.
+    - Extracts referenced tables while filtering out internal CTE aliases to avoid false unknown table errors.
     - Verifies referenced tables exist in `DatabaseSchema`.
     - Blocks all DDL (`DROP`, `ALTER`, `TRUNCATE`).
-    - Detects `DELETE` or `UPDATE` statements lacking a `WHERE` clause and flags `requires_confirmation = True`.
+    - Detects `DELETE` or `UPDATE` statements lacking a `WHERE` clause (both root statements and nested CTE branches) and flags `requires_confirmation = True`.
+    - **Static CTE Overlap Detection**: Inspects concurrent modifying statements (`UPDATE`, `DELETE`) on the same table with identical or unconstrained WHERE predicates; rejects them (`valid = False`) to feed into the repair loop or requires confirmation if rejection is disabled.
     - Warns on unconstrained `SELECT` queries without `LIMIT`.
 
 ### `app/secrets.py`
@@ -416,23 +548,35 @@ Standardized exception hierarchy preventing uncaught runtime crashes.
 
 ---
 
-## 4. Evaluation, Testing & Verification Subsystem
+## 5. Evaluation, Testing & Verification Subsystem
 
 ### Active Test & Eval Suite
-The project maintains a 100% passing test suite (`38 passed`) in `tests/` verifying agent capabilities, guardrails, and knowledge isolation:
+The project maintains a 100% passing test suite (**122 passed across 16 test suites**) in `tests/` verifying agent capabilities, guardrails, normalization, token tracking, and safety workflows:
 
-| Test File | Focus & Scenarios Evaluated |
-|---|---|
-| `tests/test_autonomous_runtime.py` | Tests deterministic goal assessment, route selection (`DELETE` → `APPROVAL`, simple read → `DIRECT`), capability context selection without discovery, and policy enforcement preventing post-validation execution. |
-| `tests/test_validator.py` | Evaluates SQL safety guardrails: valid SELECT/INSERT/UPDATE/DELETE, flags unconstrained UPDATE/DELETE without WHERE, blocks unknown tables, blocks multiple statements, blocks DDL (DROP), ensures JOIN table extraction. |
-| `tests/test_database_knowledge.py` | Evaluates World 2 knowledge store: verifies authoritative schema graph publishing, search indexing, and guarantees non-authoritative AI inferences never pollute schema facts. |
-| `tests/test_formatter.py` | Evaluates prompt compaction: validates schema serialization into concise LLM context, including primary keys, descriptions, foreign keys, and allowed values. |
-| `tests/test_schema_models.py` | Evaluates canonical schema models: defaults, field normalization, entity structures, and full schema serialization. |
-| `tests/test_storage.py` | Evaluates metadata repository operations: CRUD for connections, schema versions, and execution audit logging. |
+| Test File | Tests | Focus & Scenarios Evaluated |
+|---|---|---|
+| `tests/test_result_normalization.py` | 12 | Verifies result normalization across DATE, TIMESTAMP, TIMESTAMPTZ, NUMERIC/DECIMAL, UUID, BYTES, and NULL; multi-record employment history; execution success isolation from repo logging; error separation (`tool_error` vs `llm_error`); verified result markdown fallback on LLM failure. |
+| `tests/test_validator.py` | 22 | Evaluates SQL safety guardrails: valid SELECT/INSERT/UPDATE/DELETE, unconstrained UPDATE/DELETE without WHERE, unknown tables, multiple statements, DDL blocking (DROP), JOIN table extraction, pre-parse rejection of procedural PL/pgSQL `DO $$` blocks, non-CRUD/command rejection, CTE alias filtering, static CTE identical-target rejection, and approval mode. |
+| `tests/test_validation_repair.py` | 4 | Evaluates bounded SQL validation repair loop: repair attempt prompt feedback injection, procedural `DO $$` repair to declarative CTE execution, bounded retry termination (`max_repair_attempts=2`), structured `[REPAIR]` logging, and cross-turn/session state isolation. |
+| `tests/test_safety_workflow.py` | 20 | Evaluates mandatory Read Before Write, child dependency detection, blocking cascade risks, single-turn approval execution, state-based UPDATE verification, multi-table CTE INSERT/UPDATE state verification, live driver rowcount truncation aggregation, partial failure detection, same-table multi-branch CTE collision resolution, UPDATE with FROM/JOIN preservation, INSERT SELECT table-scan safeguards, dynamic CTE intersection overlap detection/rejection, disjoint CTE approval gating, and end-to-end graph blockers. |
+| `tests/test_token_usage.py` | 5 | Evaluates token tracking across individual model calls, single-turn interactions, and cumulative conversation storage in SQLite. |
+| `tests/test_business_context.py` | 5 | Evaluates business semantics extraction: domain classification (workforce, ecommerce), business entity mapping, KPI inference, and dynamic quick prompts. |
+| `tests/test_observability.py` | 6 | Evaluates `AgentObserver`: structured terminal output, trace correlation, tool logging, raw execution logging, and OpenTelemetry record formatting. |
+| `tests/test_autonomous_interaction_flow.py` | 3 | Evaluates end-to-end conversation flow, natural language synthesis, and approval resolution. |
+| `tests/test_autonomous_runtime.py` | 5 | Tests deterministic goal assessment, route selection (`DELETE` → `APPROVAL`, simple read → `DIRECT`), capability context selection without discovery, and policy enforcement. |
+| `tests/test_conversations.py` | 8 | Evaluates conversation persistence, chronological message ordering, natural confirmation parsing, recent dialogue formatting, conversation-aware intent/tool selection, anaphora/entity continuation resolution, and unified runtime/graph intent agreement. |
+| `tests/test_llm.py` | 10 | Evaluates vendor-neutral LLM providers, multi-model settings resolution (DECISION_MODEL, LLM_MODEL, SMALLER_LLM_MODEL), role-based ModelRegistry mappings, services multi-model creation, and node model delegation. |
+| `tests/test_postgres_connection.py` | 1 | Tests PostgreSQL connector initialization and statement timeout handling. |
+| `tests/test_schema_models.py` | 4 | Evaluates canonical schema models: defaults, field normalization, entity structures, and full schema serialization. |
+| `tests/test_storage.py` | 8 | Evaluates metadata repository operations: CRUD for connections, schema versions, execution audit logging, and safe JSON serialization. |
+| `tests/test_database_knowledge.py` | 2 | Evaluates World 2 knowledge store: authoritative schema graph publishing, search indexing, and fact/inference separation. |
+| `tests/test_formatter.py` | 7 | Evaluates prompt compaction: validates schema serialization into concise LLM context, including primary keys, descriptions, foreign keys, and business semantics. |
 
 ### Runtime Verification Mechanisms
 - **SQL Validation Guardrail**: `AgentNodes.validate_sql` acts as pre-execution verification.
-- **Post-Execution Verification**: `DatabaseCapability.execute_with_verification` supports passing an optional `verification_sql` query to assert target state immediately following an operation.
+- **Pre-Write Impact Assessment**: `ReadAndValidateCapability.analyze_and_read` asserts record existence and dependent records before modification.
+- **Post-Execution Verification**: `ReadAndValidateCapability.verify_execution` asserts rows affected match pre-read expectations.
+- **Verified Fallback Rendering**: `format_verified_result` ensures verified database records are delivered even if LLM response generation fails.
 - **Auditing & Traceability**: `ExecutionRepository.create` and `complete` track status, rows affected, query duration, generated SQL, and error traces.
 
 ### Evaluation Benchmark Plan
@@ -442,41 +586,55 @@ As documented in `implementation_plan.md` (Phase 19), the next phase includes an
 
 ---
 
-## 5. Knowledge & Database Intelligence Subsystem
+## 6. Knowledge & Database Intelligence Subsystem
 
 Located in `app/knowledge/` and `app/schema/`.
+
+### `app/knowledge/business_semantics.py`
+Business-oriented understanding and domain semantics engine. Analyzes database schemas and operational data to build a business-level model of the organization.
+
+- **Models**:
+  - `BusinessEntitySemantics(table_name, business_term, description, role, key_metrics)`
+  - `BusinessContext(domain, domain_key, summary, entities, processes, kpis, quick_prompts)`
+- **`analyze_business_semantics(schema: DatabaseSchema) -> BusinessContext`**:
+  - Inters business domain (`workforce`, `ecommerce`, `saas`, `finance`, `healthcare`, `education`, `operations`).
+  - Maps database tables into real-world business concepts (e.g. `employee` → Staff Directory, `department` → Business Units).
+  - Infers core business processes (e.g. Talent Acquisition, Compensation Reviews, Department Staffing).
+  - Infers Key Performance Indicators (e.g. Total Headcount, Fastest-Growing Units, Average Compensation).
+  - Generates context-aware, executive quick prompts tailored to the company's domain.
 
 ### `app/knowledge/service.py`
 Read-only query service for the agent's database world model. Chat requests query this service; they never trigger live database discovery.
 
 - **Class `DatabaseKnowledgeService`**
-  - **`get_database_profile(connection_id: str) -> dict[str, Any] | None`**: Returns DB engine, version, driver, and capabilities.
+  - **`get_database_profile(connection_id: str) -> dict[str, Any] | None`**: Returns DB engine, version, driver, capabilities, and business context.
   - **`get_table(connection_id: str, table_name: str) -> dict[str, Any] | None`**: Returns table metadata and columns.
   - **`search_tables(connection_id: str, query: str) -> list[dict[str, Any]]`**: Deterministic keyword search across tables and descriptions.
   - **`search_columns(connection_id: str, query: str) -> list[dict[str, Any]]`**: Finds columns matching search terms.
   - **`get_relationships(connection_id: str, table_name: str) -> list[dict[str, str]]`**: Retrieves foreign key graph edges for a table.
   - **`get_related_tables(connection_id: str, table_name: str) -> list[str]`**: Finds all neighboring tables in the relational graph.
-  - **`get_relevant_schema(connection_id: str, goal: str) -> str`**: Formats stored schema context relevant to goal.
+  - **`get_business_context(connection_id: str) -> dict[str, Any]`**: Retrieves cached or computed business understanding for the connection.
+  - **`get_quick_prompts(connection_id: str) -> list[str]`**: Returns dynamic business quick prompts.
+  - **`get_relevant_schema(connection_id: str, goal: str) -> str`**: Formats stored schema context relevant to goal, enriched with business domain semantics.
   - **`get_database_capabilities(connection_id: str) -> list[str]`**: Returns supported SQL features (SELECT, INSERT, UPDATE, DELETE, transactions).
 
 ### `app/knowledge/sync.py`
 Target database synchronization pipeline.
 
-- **`schema_fingerprint(schema: DatabaseSchema) -> str`**
-  - Generates a SHA-256 hash of canonical schema metadata to detect schema drift.
-- **Class `DatabaseSyncService`**
-  - **`sync(connector, connection_id, sync_type="fast") -> dict[str, Any]`**: Runs discovery, computes fingerprint, updates database profile, atomically replaces graph projection, runs heuristic inferences on `deep` sync, and logs audit record.
+- **`schema_fingerprint(schema: DatabaseSchema) -> str`**: Generates a SHA-256 hash of canonical schema metadata to detect schema drift.
+- **Class `DatabaseSyncService`**:
+  - **`sync(connector, connection_id, sync_type="fast") -> dict[str, Any]`**: Runs discovery, computes fingerprint, updates database profile, extracts business semantics, atomically replaces graph projection, runs heuristic inferences on `deep` sync, and logs audit record.
   - **`_make_profile(schema, fingerprint) -> dict[str, Any]`**: Constructs standardized database profile.
-  - **`_store_safe_inferences(connection_id, schema) -> None`**: Generates explainable semantic inferences (e.g. domain concepts) stored strictly in `database_inferences`.
+  - **`_store_safe_inferences(connection_id, schema) -> None`**: Generates explainable semantic inferences stored strictly in `database_inferences`.
 
 ### `app/schema/discovery/engine.py`
-- **Class `SchemaDiscoveryEngine`**
+- **Class `SchemaDiscoveryEngine`**:
   - `discover_and_store(connector, connection_id) -> DatabaseSchema`: Invokes connector discovery, validates non-empty entity list, and saves versioned snapshot in `SchemaRepository`.
   - `get_schema(connection_id) -> DatabaseSchema`: Retrieves latest validated schema snapshot.
 
 ### `app/schema/models.py`
 Pydantic canonical models decoupling engine-specific details:
-- `FieldType(str, Enum)`: Normalized types (`STRING`, `INTEGER`, `DECIMAL`, `BOOLEAN`, `JSON`, `UUID`, etc.).
+- `FieldType(str, Enum)`: Normalized types (`STRING`, `INTEGER`, `DECIMAL`, `BOOLEAN`, `JSON`, `UUID`, `DATE`, `DATETIME`, etc.).
 - `FieldSchema`: Column name, native type, normalized type, nullable, primary key, allowed values.
 - `IndexSchema`: Index name, columns, uniqueness.
 - `RelationshipSchema`: Foreign key edge (`from_entity`, `from_field`, `to_entity`, `to_field`, `relationship_type`).
@@ -485,62 +643,91 @@ Pydantic canonical models decoupling engine-specific details:
 
 ### Schema Formatting & Retrieval
 - **`app/schema/formatter.py`**:
-  - `format_schema_for_llm(schema: DatabaseSchema) -> str`: Compresses full schema into concise markdown format for LLM context windows.
+  - `format_schema_for_llm(schema: DatabaseSchema, business_context=None) -> str`: Compresses full schema into concise markdown format for LLM context windows, incorporating business concepts, processes, and KPIs.
 - **`app/schema/retrieval.py`**:
-  - `SchemaRetriever.retrieve(schema, user_request) -> str`: Selects relevant schema components (currently outputs formatted schema; extensible to vector embeddings).
+  - `SchemaRetriever.retrieve(schema, user_request, business_context=None) -> str`: Selects relevant schema components and business semantics for given requests.
 
 ---
 
-## 6. Storage & Persistence Subsystem
+## 7. Storage, Conversation & Persistence Subsystem
 
-Located in `app/storage/`.
+Located in `app/storage/` and `app/conversation.py`.
+
+### `app/conversation.py`
+Manages conversation continuity, durable context summarization, and human approval parsing.
+
+- **Class `ConversationService`**:
+  - `begin(connection_id: str, conversation_id: str | None) -> ConversationModel`: Retrieves existing connection-scoped conversation or creates a new one.
+  - `record_user(conversation_id: str, message: str) -> None`: Appends user message to history.
+  - `get_recent_history(conversation_id: str, exclude_last: bool = True, max_messages: int = 6) -> list[dict[str, str]]`: Retrieves chronological recent dialogue turns.
+  - `format_recent_dialogue(conversation_id: str, exclude_last: bool = True, max_messages: int = 6) -> str`: Formats previous turns (`User: ...`, `Assistant: ...`) for prompt injection.
+  - `build_context_string(summary: str | None, dialogue: str) -> str`: Combines high-level summary and recent dialogue into coherent multi-turn context.
+  - `complete_turn(conversation: ConversationModel, user_message: str, assistant_response: str) -> str`: Appends assistant message, updates in-memory and persisted summary via LLM (`SUMMARY_PROMPT`), and records token usage.
+  - `confirmation_decision(message: str) -> str | None`: Recognizes affirmative ("yes", "confirm", "proceed", "sure") and negative ("no", "cancel", "stop", "abort") confirmation phrasing.
 
 ### `app/storage/models.py`
 SQLAlchemy ORM models for SQLite (`platform.db`):
 - `ConnectionModel`: Registered database connection metadata (no passwords).
 - `SchemaModel`: Discovered versioned schema snapshots (`schema_json`).
-- `ExecutionModel`: History of executed queries, status, duration, affected rows, errors.
-- `DatabaseProfileModel`: Discovered DB identity, server versions, fingerprint, capabilities.
+- `ExecutionModel`: History of executed queries, status, duration, affected rows, results JSON, errors.
+- `DatabaseProfileModel`: Discovered DB identity, server versions, fingerprint, capabilities, business context features.
 - `DatabaseSyncRunModel`: Audit trail for fast/deep sync runs and entity counts.
 - `DatabaseEntityModel`: Searchable table projection for fast local lookup.
 - `DatabaseRelationshipModel`: Foreign key graph edges for join exploration.
 - `DatabaseInferenceModel`: AI-derived semantic tags and heuristics (strictly separated from facts).
+- `ConversationModel`: Multi-turn conversation sessions with cumulative token metrics (`total_input_tokens`, `total_output_tokens`, `total_tokens`) and summary.
+- `MessageModel`: Chronological messages (`user` or `assistant`).
+- `ApprovalModel`: Human approval holds with proposed SQL and resolution status (`pending`, `approved`, `cancelled`, `failed`).
 - `init_db(db_path: str) -> sessionmaker[Session]`: Initializes database tables and returns SQLite session factory.
 
 ### `app/storage/repositories.py`
 Clean repository pattern abstracting SQLite transactions:
-- **`ConnectionRepository`**: `create`, `get`, `list_all`, `update_status`, `delete`.
+- **`ConnectionRepository`**: `create`, `get`, `list_all`, `update`, `update_status`, `delete`.
 - **`SchemaRepository`**: `save` (auto-increments version), `get_latest`, `get_by_id`, `update_schema_json`.
-- **`ExecutionRepository`**: `create`, `complete`, `get`, `list_by_connection`.
+- **`ExecutionRepository`**:
+  - `create(...) -> ExecutionModel`
+  - `complete(execution_id, status, rows_affected, result_json, duration_ms, error) -> ExecutionModel`: Safely serializes `result_json` using `json.dumps(..., default=str)` with fallback, preventing serialization crashes from breaking execution audits.
+  - `get(execution_id) -> ExecutionModel`
+  - `list_by_connection(connection_id, limit=50) -> Sequence[ExecutionModel]`
 - **`DatabaseKnowledgeRepository`**: `get_profile`, `upsert_profile`, `start_sync`, `finish_sync`, `replace_authoritative_graph`, `list_entities`, `list_relationships`, `add_inference`.
+- **`ConversationRepository`**: `create`, `get`, `list_by_connection`, `add_message`, `get_messages`, `update_summary`, `add_token_usage`.
+- **`ApprovalRepository`**: `create`, `get`, `get_pending`, `get_latest_pending_for_connection`, `resolve`, `list_by_connection`.
 
 ---
 
-## 7. LLM Provider Subsystem
+## 8. LLM Provider Subsystem
 
-Located in `app/llm/`.
+Located in `app/llm/`. Decoupled multi-model architecture enabling heterogeneous model orchestration across different cognitive tasks.
+
+### Multi-Model Role Architecture
+Rather than relying on a single monolithic model, the agent separates cognitive responsibilities across specialized models:
+- **`DECISION_MODEL` (`services.decision_llm`)**: Specialized for intent classification, capability and tool selection, and deterministic routing. (e.g. `gemini-2.5-flash`, `gemini-3.5-flash-lite`).
+- **`LLM_MODEL` (`services.llm`)**: Primary reasoning engine for complex SQL generation, schema relationship synthesis, validation repair, and natural-language response generation.
+- **`SMALLER_LLM_MODEL` (`services.smaller_llm`)**: Lightweight model for low-latency background tasks such as conversation summarization and memory compaction.
+- **Heterogeneous Multi-Provider Support**: Different models can be hosted on different providers (e.g., Gemini for intent/tools, Groq for SQL). `settings.resolve_provider_for_model(model_name)` dynamically routes each model to its respective provider.
 
 ### `app/llm/base.py`
 - **Class `LLMResponse`**: Standardized response container (`content`, `structured`, `model`, `usage`, `finish_reason`).
 - **Class `LLMProvider(ABC)`**:
+  - `model`: Abstract property exposing the configured model name identifier.
   - `generate(messages, temperature=None, max_tokens=None) -> LLMResponse`
   - `generate_structured(messages, response_model, temperature=None, max_tokens=None) -> LLMResponse`
 
 ### `app/llm/gemini.py`
-- **Class `GeminiProvider(LLMProvider)`**
-  - Wraps official `google-genai` SDK calling Google Gemini models (e.g. `gemini-3.8-flash`, `gemini-2.5-flash`).
+- **Class `GeminiProvider(LLMProvider)`**:
+  - Wraps official `google-genai` SDK calling Google Gemini models (e.g. `gemini-2.5-flash`, `gemini-3.5-flash-lite`).
   - Converts system messages into native `system_instruction` and user/assistant messages into `types.Content`.
   - Supports JSON schema enforcement through `response_mime_type="application/json"` and Pydantic validation via `model_validate`.
   - Implements exponential backoff retry for transient API errors (503 UNAVAILABLE, 429) and error mapping (`LLMTimeoutError`, `LLMError`).
 
 ### `app/llm/groq.py`
-- **Class `GroqProvider(LLMProvider)`**
-  - Wraps official `groq` SDK calling models such as `openai/gpt-oss-120b`.
+- **Class `GroqProvider(LLMProvider)`**:
+  - Wraps official `groq` SDK calling models such as `qwen/qwen3.8-27b` or `llama-3.3-70b-versatile`.
   - Supports JSON schema enforcement through `response_format={"type": "json_object"}` and Pydantic validation via `model_validate`.
   - Implements retry and error mapping (`LLMTimeoutError`, `LLMError`).
 
 ### `app/llm/tracker.py`
-- **Class `TokenTracker`**
+- **Class `TokenTracker`**:
   - Thread/async-safe accumulator tracking token usage for all model calls during an interaction.
   - Computes `current_interaction` totals (`input_tokens`, `output_tokens`, `total_tokens`).
   - Exports standardized `InteractionTokenUsage` with `current_interaction`, `conversation_total`, and `model_calls`.
@@ -549,19 +736,33 @@ Located in `app/llm/`.
 
 ---
 
-## 8. Application & API Orchestration
+## 9. Application & API Orchestration
 
 ### `app/main.py`
 - **`create_app() -> FastAPI`**: Creates FastAPI application, configures CORS, and registers global `AppError` handlers.
 - **`lifespan(app: FastAPI)`**: Lifecycle context manager initializing `Services` on startup and tearing down active database connections on shutdown.
 - **`start()`**: CLI entry point invoked by `uv run start` running Uvicorn.
 
+### `app/logging.py`
+- **`setup_logging(level="INFO") -> None`**:
+  - Configures structured, single-line console logging.
+  - **Console Encoding Safety**: Automatically reconfigures `sys.stdout` encoding to UTF-8 with `errors="replace"`, preventing Windows console `charmap` UnicodeEncodeErrors on unicode characters (e.g. arrows `→`).
+- **`get_logger(name: str) -> logging.Logger`**: Returns a named logger.
+
 ### `app/services.py`
-- **Class `Services`**: Central dependency injection container providing singletons for all repositories, capabilities, runtime engines, validators, and connector pools.
-- **`create_services(settings: Settings) -> Services`**: Bootstraps platform database, LLM provider, discovery engine, validator, and autonomous runtime.
+- **Class `Services`**: Central dependency injection container providing singletons for repositories, capabilities, runtime engines, validators, knowledge services, connector pools, and role-based LLM providers (`llm`, `decision_llm`, `smaller_llm`).
+  - `get_llm(role_or_model: str) -> LLMProvider`: Dynamically resolves provider by role (`decision`, `intent`, `tools`, `smaller`, `summary`, `sql`, `primary`) or model name.
+- **`create_llm_provider(settings, model, default_provider) -> LLMProvider`**: Factory instantiating the right provider (`GeminiProvider` or `GroqProvider`) for any given model string.
+- **`create_services(settings: Settings) -> Services`**: Bootstraps metadata SQLite database, role-based LLM providers (reusing instances when models match), discovery engine, validator, and autonomous runtime.
 
 ### `app/config.py`
-- **Class `Settings(BaseSettings)`**: Pydantic settings loading `.env` configuration (Groq API key, model selection, timeouts, SQLite paths, row limits).
+- **Class `Settings(BaseSettings)`**: Pydantic settings loading `.env` configuration:
+  - `llm_model`: Primary model for SQL generation and response synthesis (e.g. `gemini-2.5-flash`).
+  - `decision_model`: Optional model for intent classification and tool selection (e.g. `gemini-3.5-flash-lite`).
+  - `smaller_llm_model`: Optional model for lightweight tasks like conversation summarization.
+  - `resolved_decision_model` / `resolved_smaller_llm_model`: Graceful fallback properties defaulting to `llm_model` when specific roles are unset.
+  - `resolve_provider_for_model(model_name: str) -> str`: Resolves provider (`gemini` vs `groq`) per model based on naming patterns or defaults to `llm_provider`.
+  - Whitespace-stripping validators (`_strip_strings`) ensuring clean parsing from `.env` keys.
 - **`get_settings() -> Settings`**: Cached settings factory (`lru_cache`).
 
 ### API Routes & Schemas
@@ -571,55 +772,235 @@ Located in `app/api/`.
 - `POST /connections`: Register connection and store password in OS keyring.
 - `GET /connections`: List all registered connections.
 - `GET /connections/{id}`: Get specific connection metadata.
+- `PATCH /connections/{id}`: Update connection display name.
 - `POST /connections/{id}/test`: Test live connectivity to target database.
 - `POST /connections/{id}/discover`: Run initial schema onboarding discovery.
 - `POST /connections/{id}/sync?deep=true`: Refresh local database model.
 - `GET /connections/{id}/profile`: Retrieve agent database intelligence profile.
-- `GET /connections/{id}/schema`: Retrieve latest discovered schema JSON.
+- `GET /connections/{id}/business-context`: Retrieve inferred business domain, entities, processes, and KPIs.
+- `GET /connections/{id}/quick-prompts`: Retrieve context-aware executive quick prompts.
+- `GET /connections/{id}/schema`: Retrieve latest discovered schema JSON translated for frontend explorer.
+- `GET /connections/{id}/tables/{table_name}/data?limit=50&offset=0`: Fetch paginated live records for a specific table.
 - `DELETE /connections/{id}`: Disconnect, delete credentials, and delete metadata.
 
+#### Conversations API (`app/api/routes/conversations.py`)
+- `GET /conversations?connection_id={id}&limit=50`: List past conversation sessions for a connection, newest first.
+- `GET /conversations/{conversation_id}/messages`: Return all chronological messages in a conversation turn.
+
 #### Interactions API (`app/api/routes/interactions.py`)
-- `POST /interactions`: Main user endpoint. Assesses goal, loads stored intelligence, executes LangGraph workflow, and returns natural-language answer with generated SQL and execution stats.
-  - **Token Usage (`token_usage` & `technical_details.token_usage`)**:
-    - **Current Interaction**: `input_tokens`, `output_tokens`, `total_tokens` consumed during the request.
-    - **Conversation Total**: Cumulative `input_tokens`, `output_tokens`, `total_tokens` across the conversation stored persistently in `conversations` SQLite table.
-    - **Model Calls**: Detailed breakdown of every individual model call made during the interaction (`model`, `input_tokens`, `output_tokens`, `total_tokens`).
+- `POST /interactions`: Main user endpoint. Assesses goal, loads stored intelligence, executes LangGraph workflow, resolves confirmations, tracks token usage, and returns natural-language answer with generated SQL and execution stats.
+  - **Separation of Errors**: Distinguishes `tool_error` (database/connector failures) from `llm_error` (model generation/token failures).
+  - **Verified Result Fallback**: If LLM generation fails, verified database records are returned directly in the response.
+  - **Technical Diagnostics (`technical_details`)**: Contains `execution_id`, `sql`, `intent`, `execution_result`, `approval_id`, `approval_status`, `safety_report`, `verification_report`, `token_usage`, `error`, `tool_error`, `llm_error`, `response_generation_error`, `raw_execution_result`, and `normalized_result`.
 - `GET /executions/{id}`: Fetch audit record of a past execution.
 - `PATCH /schema/{schema_id}`: Enrich stored schema with domain descriptions and allowed field values.
+- `POST /connections/{connection_id}/schema/import`: Import JSON schema representation directly.
 
 ---
 
-## 9. Summary Index Table
+## 10. Frontend Subsystem
+
+Located in `frontend/`. Implements the **Agentic Database Studio**, a modern React single-page application engineered for natural, safe, and intuitive database interaction.
+
+### Frontend Architecture & Design System
+- **Core Framework**: React 18, Vite, TypeScript.
+- **Styling Architecture**: Vanilla CSS design system (`frontend/src/index.css`, `frontend/src/App.css`) adhering to modern executive aesthetics:
+  - Deep dark-mode color palette (`--bg-primary: #0b0f19`, `--bg-secondary: #111827`, `--accent-indigo: #6366f1`, `--accent-emerald: #10b981`).
+  - Glassmorphic panels, subtle borders, custom scrollbars, and micro-transitions.
+  - Zero layout shift and fully responsive data layouts.
+- **Iconography**: `lucide-react`.
+- **Mascot Asset Integration**: Animated **Fluffy Avatar Pack** (`/public/fluffy/`) supporting 24 distinct emotional and activity expressions in WebP, GIF, and PNG formats.
+
+### Application Coordinator (`frontend/src/App.tsx`)
+Top-level application container coordinating global state, layout splitters, and view navigation:
+- **Global State**:
+  - `connections`: List of registered database connections.
+  - `activeConnectionId`: Currently selected database target.
+  - `schema`: Discovered canonical schema representation for the active database.
+  - `businessContext`: Domain understanding, business entities, processes, and KPIs.
+  - `messages`: Chronological list of `ChatMessage` objects in the active session.
+  - `conversationId`: Persistent UUID identifying the active multi-turn conversation.
+  - `activeTab`: View selection (`chat`, `schema`, `connections`).
+  - `showHistory`: Controls the visibility of the left-sidebar conversation history drawer.
+  - `lastTokenUsage`: Token consumption metrics from the latest interaction.
+  - `errorBanner`: Dismissible global alert banner.
+- **Key Lifecycle Handlers**:
+  - `loadConnections()`: Fetches database connections on boot and selects the active connection.
+  - `loadSchema(connectionId)`: Loads schema snapshot or triggers auto-discovery, followed by loading domain business context and executive prompts.
+  - `handleSendMessage(text)`: Posts user inquiry to `/interactions`, handles streaming loading states, tracks active `conversationId`, updates cumulative token usage, and detects pending approval hold state (`isApprovalPrompt`).
+  - `handleResumeConversation(conversationId, messages)`: Reconstructs chat message history from `/conversations/{id}/messages` and switches to the active chat session.
+  - `handleNewConversation()`: Resets conversation session state for clean querying without page reloads.
+  - `handleConnectionsChanged(updated)`: Reactively syncs connection modifications (creation, renaming, deletion).
+
+### API Client Layer (`frontend/src/api.ts`)
+Typed HTTP client abstraction wrapping backend REST endpoints with defensive error parsing (`detail` or `message`):
+- **Connection Operations**:
+  - `getConnections() -> Promise<Connection[]>`
+  - `createConnection(data: ConnectionCreate) -> Promise<Connection>`
+  - `testConnection(connectionId) -> Promise<{ success: boolean; message: string }>`
+  - `deleteConnection(connectionId) -> Promise<void>`
+  - `updateConnection(connectionId, data: ConnectionUpdate) -> Promise<Connection>`
+  - `reconnect(connectionId) -> Promise<{ success: boolean; message: string }>`
+- **Schema & Database Operations**:
+  - `discoverSchema(connectionId) -> Promise<SchemaResponse>`
+  - `syncDatabase(connectionId, deep=false) -> Promise<any>`
+  - `getDatabaseProfile(connectionId) -> Promise<DatabaseProfile>`
+  - `getBusinessContext(connectionId) -> Promise<BusinessContext>`
+  - `getQuickPrompts(connectionId) -> Promise<{ prompts: string[] }>`
+  - `getSchema(connectionId) -> Promise<SchemaResponse>`
+  - `getTableData(connectionId, tableName, limit=50, offset=0) -> Promise<TableDataResponse>`
+- **Conversation Operations**:
+  - `getConversations(connectionId, limit=50) -> Promise<ConversationSummary[]>`
+  - `getConversationMessages(conversationId) -> Promise<ConversationMessage[]>`
+- **Interaction Loop**:
+  - `sendInteraction(payload: { connection_id, conversation_id?, message }) -> Promise<InteractionResponse>`
+
+### TypeScript Domain Contracts (`frontend/src/types.ts`)
+Comprehensive type definitions strictly mirroring backend Pydantic models:
+- **Connection Models**: `Connection`, `ConnectionCreate`, `ConnectionUpdate`.
+- **Schema & Metadata Models**: `DatabaseProfile`, `SchemaTable`, `SchemaColumn`, `SchemaData`, `SchemaResponse`.
+- **Token Telemetry**: `TokenUsageDetail`, `ModelCallUsage`, `InteractionTokenUsage`.
+- **Execution & Safety**: `ExecutionResult`, `SafetyReport`, `VerificationReport`, `InteractionTechnicalDetails`.
+- **Interaction Contract**: `InteractionResponse`.
+- **UI State Models**: `ChatMessage` (sender, text, timestamp, token usage, technical details, approval state flags).
+- **Business Semantics**: `BusinessEntitySemantics`, `BusinessContext`.
+- **Conversation Persistence**: `ConversationSummary`, `ConversationMessage`.
+- **Tabular Data**: `TableDataResponse`.
+
+### Component Ecosystem (`frontend/src/components/`)
+
+#### `Navbar.tsx`
+Sticky executive header providing persistent controls across all studio tabs:
+- Database selector dropdown with live status indicator.
+- Manual schema refresh trigger with animated spinner.
+- Token consumption badge (`TokenBadge`) showing interaction and total tokens.
+- Navigation tab switcher (`Chat`, `Schema`, `Manage Connections`).
+- Fluffy agent avatar branding.
+
+#### `ChatInterface.tsx`
+Central conversational workspace combining natural dialogue with database intelligence:
+- **Dynamic Business-Aware Quick Prompts**: Suggests high-value executive prompts inferred from active business context (workforce metrics, financial growth, customer retention, anomalies).
+- **Natural Human Messaging**: Renders conversational answers cleanly via `MarkdownRenderer` without rigid robotic section templates.
+- **Human-in-the-Loop Confirmation**: Displays prominent approval holding cards for high-risk mutations (`UPDATE`, `DELETE`) with single-click "Proceed with Change" and "Cancel Operation" action buttons.
+- **Diagnostic Controls**: Integrated buttons to open the `TechnicalDetailsDrawer` and `QueryResultsDrawer`.
+- **Conversation Sidebar Toggle**: Left-aligned history toggle button and "New Chat" button.
+
+#### `ConversationHistory.tsx`
+Slide-in drawer on the left side of the workspace enabling multi-turn conversation continuity:
+- Lists previous chat sessions sorted newest first with summary title, date/time, and cumulative token count.
+- Expandable message previews showing user questions and assistant answers.
+- "Resume Conversation" button to load full historical messages into active chat state.
+- "New Conversation" button to instantly start a fresh session.
+
+#### `ConnectionManager.tsx`
+Dedicated database management view providing complete control over target databases:
+- Connection cards displaying database engine, host, port, database name, and status badge.
+- Inline database renaming with instant persistence.
+- Live connectivity testing with visual latency and success/error feedback.
+- Triggers for schema re-discovery and full database synchronization.
+- Safe two-step deletion flow preventing accidental removal of connection credentials.
+
+#### `ConnectionModal.tsx`
+Modal dialog for registering new PostgreSQL connections with form validation:
+- Input fields: Display Name, Database Type, Host, Port, Database Name, User, Password, SSL Mode.
+- Direct connectivity validation upon submission.
+
+#### `FluffyAvatar.tsx`
+Animated agent mascot system bringing emotional intelligence and real-time visual feedback:
+- Supports 24 expressive states: `idle`, `talking`, `wave`, `wink`, `happy`, `thumbs_up`, `cuddle`, `celebrate`, `dance`, `thinking`, `idea`, `confused`, `cool`, `work`, `coffee_break`, `sleep`, `read`, `search`, `point`, `hello`, `shy`, `excited`, `angry`.
+- **Dynamic Emotion Inference (`determineMessageFluffyState`)**:
+  - Maps approval holds (`isApprovalPrompt`) to `point`.
+  - Maps successful mutations (created, updated, deleted) to `thumbs_up`.
+  - Maps execution or query errors to `confused`.
+  - Maps analytical insights and tabular data results to `idea`.
+  - Maps executive briefings to `happy`.
+  - Defaults to `talking` during conversational delivery.
+- Background state preloading (`preloadFluffyStates`) ensuring flicker-free transitions.
+
+#### `SchemaInspector.tsx`
+Interactive schema visualizer displaying all discovered tables, column definitions, data types, nullability, primary key indicators, and foreign key relations.
+
+#### `TableExplorer.tsx` & `DataTable.tsx`
+Interactive live data explorer:
+- Table selection sidebar with schema grouping.
+- High-performance tabular data grid (`DataTable`) with server-side pagination (limit/offset), column sorting, search filtering, and total record counts.
+
+#### `TechnicalDetailsDrawer.tsx`
+Slide-out diagnostics panel providing complete transparency into the agent execution pipeline:
+- Executed SQL query with syntax highlighting and copy button.
+- Execution duration in milliseconds and affected row metrics.
+- Safety assessment report (pre-read affected count, dependent foreign key counts, cascade warnings).
+- Post-write verification report.
+- Token usage breakdown (prompt, completion, per-model counts).
+- Isolated error diagnostics (`tool_error` vs `llm_error`).
+
+#### `QueryResultsDrawer.tsx`
+Slide-out drawer displaying full tabular result sets with responsive horizontal scrolling, column headers, and null value handling.
+
+#### `TokenBadge.tsx`
+Header badge showing per-turn token usage and conversation cumulative totals, with an interactive popover detailing prompt vs completion tokens and model breakdown.
+
+#### `MarkdownRenderer.tsx`
+GitHub-flavored markdown renderer with customized code block headers, syntax tags, one-click copy buttons, and responsive table styling.
+
+---
+
+## 11. Summary Index Table
 
 | Module Path | Primary Classes / Functions | Primary Responsibility |
 |---|---|---|
 | `app/agent/graph.py` | `build_agent_graph`, `compile_agent_graph`, `_route_after_*` | LangGraph workflow compilation and conditional edge routing |
-| `app/agent/nodes.py` | `AgentNodes` (`get_schema_context`, `understand_intent`, `generate_sql`, `validate_sql`, `execute_sql`, `generate_response`, `handle_*`) | Graph execution nodes performing distinct agent workflow tasks |
-| `app/agent/state.py` | `AgentState` | Typed dictionary carrying request, schema, plan, validation, and execution state |
+| `app/agent/nodes.py` | `AgentNodes`, `format_verified_result` | Graph execution nodes performing distinct agent workflow tasks and fallback formatting |
+| `app/agent/state.py` | `AgentState` | Typed dictionary carrying request, schema, plan, validation, normalization, and execution state |
 | `app/agent/runtime.py` | `AutonomousRuntime`, `PolicyEngine`, `AgentRouter`, `ModelRegistry`, `SkillRegistry`, `ToolRegistry` | Deterministic intent assessment, risk classification, routing, and tool registries |
-| `app/agent/prompts.py` | `SYSTEM_PROMPT`, `INTENT_PROMPT`, `SQL_GENERATION_PROMPT`, `RESPONSE_PROMPT` | Dialect and role prompts for LLM queries |
-| `app/capabilities/database.py` | `DatabaseCapability` (`execute_query`, `execute_with_verification`) | High-level database execution and post-execution verification |
+| `app/agent/prompts.py` | `SYSTEM_PROMPT`, `INTENT_PROMPT`, `SQL_GENERATION_PROMPT`, `RESPONSE_PROMPT`, `APPROVAL_PROMPT`, `VALIDATION_FINDINGS_PROMPT`, `CLARIFICATION_PROMPT` | Dialect, role, and strict factuality prompts for LLM reasoning |
+| `app/agent/observer.py` | `AgentObserver`, `AgentEvent`, `current_trace_id` | Real-time structured terminal observability, raw execution logging, and OpenTelemetry telemetry |
+| `app/capabilities/safety.py` | `ReadAndValidateCapability`, `SafetyImpactReport` | Mandatory Read Before Write, dependency analysis, and post-execution verification |
+| `app/capabilities/database.py` | `DatabaseCapability` (`execute_query`, `execute_with_verification`) | High-level database execution with audit completion isolation and verification |
 | `app/capabilities/schema.py` | `SchemaCapability` (`discover`, `get_schema`, `update_*_description`) | High-level schema discovery and metadata enrichment |
-| `app/connectors/base.py` | `DatabaseConnector`, `QueryResult` | Connector interface abstraction for SQL engines |
-| `app/connectors/sql/postgresql.py` | `PostgreSQLConnector` | Concrete PostgreSQL connector using SQLAlchemy and pg_catalog introspection |
-| `app/execution/validator.py` | `SQLValidator`, `ValidationResult` | AST validation via SQLGlot; blocks DDL, multi-statements, and missing WHERE clauses |
-| `app/knowledge/service.py` | `DatabaseKnowledgeService` | High-level read API querying the versioned World 2 database intelligence store |
+| `app/connectors/normalization.py` | `normalize_value`, `normalize_row`, `normalize_rows` | Transforms database-native Python objects (dates, decimals, UUIDs, bytes) into JSON/LLM-safe primitives |
+| `app/connectors/base.py` | `DatabaseConnector`, `QueryResult` | Connector interface abstraction with automatic result normalization and raw row preservation |
+| `app/connectors/sql/postgresql.py` | `PostgreSQLConnector` | Concrete PostgreSQL connector using SQLAlchemy, timeout control, and result normalization |
+| `app/execution/validator.py` | `SQLValidator`, `ValidationResult` | AST validation via SQLGlot; blocks DDL, procedural DO blocks, non-CRUD commands, multi-statements, and unconstrained WHERE clauses |
+| `app/knowledge/business_semantics.py` | `analyze_business_semantics`, `BusinessContext`, `BusinessEntitySemantics` | Inactive/active domain analysis, entity semantics, business process mapping, KPIs, and prompt generation |
+| `app/knowledge/service.py` | `DatabaseKnowledgeService` | High-level read API querying the versioned World 2 database intelligence store and business context |
 | `app/knowledge/sync.py` | `DatabaseSyncService`, `schema_fingerprint` | Fast/deep target database synchronization and schema fingerprinting |
 | `app/schema/models.py` | `DatabaseSchema`, `EntitySchema`, `FieldSchema`, `RelationshipSchema`, `FieldType` | Engine-agnostic canonical Pydantic schema models |
-| `app/schema/formatter.py` | `format_schema_for_llm` | Compresses canonical schemas into context-optimized prompt strings |
+| `app/schema/formatter.py` | `format_schema_for_llm` | Compresses canonical schemas and business semantics into context-optimized prompt strings |
 | `app/schema/retrieval.py` | `SchemaRetriever` | Selects relevant schema components for given requests |
 | `app/schema/discovery/engine.py` | `SchemaDiscoveryEngine` | Introspects target database and persists versioned schema snapshots |
-| `app/storage/models.py` | `ConnectionModel`, `SchemaModel`, `ExecutionModel`, `DatabaseProfileModel`, `init_db` | SQLAlchemy ORM tables for the local SQLite metadata database |
 | `app/conversation.py` | `ConversationService` | Manages conversation continuity, LLM-generated summaries, and natural approval decisions |
-| `app/storage/repositories.py` | `ConnectionRepository`, `SchemaRepository`, `ExecutionRepository`, `DatabaseKnowledgeRepository`, `ConversationRepository`, `ApprovalRepository` | Repository CRUD layer encapsulating SQLite transactions |
+| `app/storage/models.py` | `ConnectionModel`, `SchemaModel`, `ExecutionModel`, `DatabaseProfileModel`, `ConversationModel`, `MessageModel`, `ApprovalModel`, `init_db` | SQLAlchemy ORM tables for the local SQLite metadata database |
+| `app/storage/repositories.py` | `ConnectionRepository`, `SchemaRepository`, `ExecutionRepository`, `DatabaseKnowledgeRepository`, `ConversationRepository`, `ApprovalRepository` | Repository CRUD layer encapsulating SQLite transactions with defensive JSON serialization |
 | `app/secrets.py` | `CredentialStore` | Operating-system `keyring` wrapper securing passwords away from SQLite |
 | `app/exceptions.py` | `AppError`, `DangerousQueryError`, `SQLValidationError`, `ConnectionError`, `LLMError` | Centralized exception hierarchy |
 | `app/llm/base.py` | `LLMProvider`, `LLMResponse` | Abstract vendor-neutral LLM provider interface |
 | `app/llm/gemini.py` | `GeminiProvider` | Google Gemini API implementation supporting JSON structured output validation |
 | `app/llm/groq.py` | `GroqProvider` | Groq API implementation supporting JSON structured output validation |
+| `app/llm/tracker.py` | `TokenTracker`, `active_token_tracker`, `record_response_tokens` | Multi-call request-scoped and conversation-cumulative token tracking |
+| `app/logging.py` | `setup_logging`, `get_logger` | Structured logging configuration with UTF-8 console stream reconfiguration |
 | `app/config.py` | `Settings`, `get_settings` | Pydantic settings loading configuration from environment |
 | `app/services.py` | `Services`, `create_services` | Service locator and dependency injection container |
 | `app/main.py` | `create_app`, `lifespan`, `start` | FastAPI application factory, lifespan management, and server runner |
-| `app/api/routes/connections.py` | `create_connection_routes` | REST endpoints for connection registration, testing, discovery, and sync |
-| `app/api/routes/interactions.py` | `create_interaction_routes` | REST endpoints for natural language interactions and execution tracking |
-| `tests/` | 53 automated test cases across 8 test modules | Regression and unit evaluation suite for runtime, validator, storage, models, LLM, and chat continuity |
+| `app/api/routes/connections.py` | `create_connection_routes` | REST endpoints for connections, discovery, sync, business context, quick prompts, and table records |
+| `app/api/routes/conversations.py` | `create_conversation_routes` | REST endpoints for multi-turn conversation history and message tracking |
+| `app/api/routes/interactions.py` | `create_interaction_routes` | REST endpoints for natural language interactions, approvals, and execution tracking |
+| `app/api/schemas/api_schemas.py` | `InteractionResponse`, `InteractionTechnicalDetails`, `BusinessContextResponse`, `QuickPromptsResponse`, `TableDataResponse`, etc. | Pydantic API response and request contracts |
+| `frontend/src/App.tsx` | `App` | Central single-page application coordinator managing active connection, schema, chat history, and views |
+| `frontend/src/api.ts` | `api`, `request` | Typed HTTP client encapsulating backend API routes for connections, discovery, conversations, and interactions |
+| `frontend/src/types.ts` | `Connection`, `SchemaResponse`, `InteractionResponse`, `ChatMessage`, `BusinessContext`, etc. | TypeScript interface definitions mirroring backend API schemas and UI states |
+| `frontend/src/components/Navbar.tsx` | `Navbar` | Top navigation header with database selector, status indicator, token badge, and view switching |
+| `frontend/src/components/ChatInterface.tsx` | `ChatInterface` | Conversational workspace with dynamic quick prompts, natural responses, approval prompts, and drawer toggles |
+| `frontend/src/components/ConversationHistory.tsx` | `ConversationHistory` | Left-sidebar conversation drawer with session list, resume capability, and new chat creation |
+| `frontend/src/components/ConnectionManager.tsx` | `ConnectionManager` | Dedicated database connection manager for testing, inline renaming, schema sync, and deletion |
+| `frontend/src/components/ConnectionModal.tsx` | `ConnectionModal` | Dialog modal for configuring and saving new PostgreSQL database connections |
+| `frontend/src/components/FluffyAvatar.tsx` | `FluffyAvatar`, `determineMessageFluffyState` | Animated mascot avatar system with 24 emotional/activity states dynamically driven by chat context |
+| `frontend/src/components/SchemaInspector.tsx` | `SchemaInspector` | Interactive schema explorer displaying tables, columns, data types, nullability, and foreign key relations |
+| `frontend/src/components/TableExplorer.tsx` | `TableExplorer` | Container view for inspecting discovered tables and initiating live table data browsing |
+| `frontend/src/components/DataTable.tsx` | `DataTable` | Paginated live record data grid with column sorting, search filtering, and row statistics |
+| `frontend/src/components/TechnicalDetailsDrawer.tsx` | `TechnicalDetailsDrawer` | Diagnostics panel inspecting executed SQL, latency, safety impact reports, verification, and token usage |
+| `frontend/src/components/QueryResultsDrawer.tsx` | `QueryResultsDrawer` | Interactive drawer for inspecting full query result sets with horizontal scrolling |
+| `frontend/src/components/TokenBadge.tsx` | `TokenBadge` | Header badge displaying interaction and conversation token consumption with breakdown popover |
+| `frontend/src/components/MarkdownRenderer.tsx` | `MarkdownRenderer` | GitHub-flavored markdown renderer with syntax-highlighted code blocks, copy buttons, and responsive tables |
+| `tests/` | 104 automated test cases across 16 test modules | Full active regression and evaluation suite covering normalization, safety, validation repair, and chat continuity |
+

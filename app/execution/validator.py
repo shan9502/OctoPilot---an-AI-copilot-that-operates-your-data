@@ -11,6 +11,7 @@ Validates LLM-generated SQL before execution:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 import sqlglot
@@ -40,8 +41,13 @@ class ValidationResult:
 class SQLValidator:
     """Validate SQL statements before execution."""
 
-    def __init__(self, dialect: str = "postgres") -> None:
+    def __init__(
+        self,
+        dialect: str = "postgres",
+        reject_overlapping_mutations: bool = True,
+    ) -> None:
         self._dialect = dialect
+        self.reject_overlapping_mutations = reject_overlapping_mutations
 
     def validate(
         self,
@@ -50,9 +56,25 @@ class SQLValidator:
         *,
         allow_multiple_statements: bool = False,
         max_result_rows: int = 1000,
+        reject_overlapping_mutations: bool | None = None,
     ) -> ValidationResult:
         """Run all validation checks against the given SQL."""
         result = ValidationResult(sql=sql)
+
+        # 0. Pre-parse check for PostgreSQL DO blocks and procedural code
+        stripped_sql = re.sub(r"--.*?$|/\*.*?\*/", "", sql, flags=re.DOTALL | re.MULTILINE).strip()
+        if (
+            re.match(r"^DO\b", stripped_sql, re.IGNORECASE)
+            or re.search(r"\bDO\s*(\$\$|\$[a-zA-Z0-9_]*\$|\bLANGUAGE\b)", stripped_sql, re.IGNORECASE)
+            or re.match(r"^DECLARE\b", stripped_sql, re.IGNORECASE)
+        ):
+            result.valid = False
+            result.operation = "COMMAND"
+            result.errors.append(
+                "Procedural PL/pgSQL blocks (DO $$ ... $$) are not allowed. "
+                "Please generate standard declarative CRUD SQL statements (SELECT, INSERT, UPDATE, DELETE)."
+            )
+            return result
 
         # 1. Parse
         try:
@@ -94,10 +116,27 @@ class SQLValidator:
         if schema:
             self._validate_against_schema(stmt, schema, result)
 
-        # 7. Dangerous operation detection
+        # 7. Dangerous operation detection (including modifying branches in CTEs)
         self._check_dangerous(stmt, result)
 
-        # 8. Enforce LIMIT on SELECT
+        # 8. Detect overlapping mutation targets across CTE branches
+        self._check_overlapping_mutations(
+            stmt,
+            result,
+            reject=self.reject_overlapping_mutations if reject_overlapping_mutations is None else reject_overlapping_mutations,
+        )
+
+        # 9. Reject procedural or non-CRUD operations
+        if result.operation in {"COMMAND", "OTHER"} or isinstance(stmt, exp.Command):
+            result.valid = False
+            cmd_name = getattr(stmt, "this", result.operation)
+            if not any("DDL" in e for e in result.errors):
+                result.errors.append(
+                    f"Statement type '{cmd_name}' is not allowed. "
+                    "Only standard declarative CRUD SQL statements (SELECT, INSERT, UPDATE, DELETE) are permitted."
+                )
+
+        # 10. Enforce LIMIT on SELECT
         if result.operation == "SELECT":
             self._enforce_limit(stmt, result, max_result_rows)
 
@@ -109,6 +148,17 @@ class SQLValidator:
     @staticmethod
     def _classify_operation(stmt: exp.Expression) -> str:
         if isinstance(stmt, exp.Select):
+            has_update = bool(stmt.find(exp.Update))
+            has_delete = bool(stmt.find(exp.Delete))
+            has_insert = bool(stmt.find(exp.Insert))
+            if has_update or has_delete or has_insert:
+                if has_update and not has_delete and not has_insert:
+                    return "UPDATE"
+                if has_delete and not has_update and not has_insert:
+                    return "DELETE"
+                if has_insert and not has_update and not has_delete:
+                    return "INSERT"
+                return "CTE"
             return "SELECT"
         if isinstance(stmt, exp.Insert):
             return "INSERT"
@@ -116,14 +166,21 @@ class SQLValidator:
             return "UPDATE"
         if isinstance(stmt, exp.Delete):
             return "DELETE"
+        if isinstance(stmt, exp.Command):
+            return "COMMAND"
         return "OTHER"
 
     @staticmethod
     def _extract_tables(stmt: exp.Expression) -> list[str]:
+        cte_aliases = {
+            cte.alias.strip('"').lower()
+            for cte in stmt.find_all(exp.CTE)
+            if cte.alias
+        }
         tables: list[str] = []
         for table in stmt.find_all(exp.Table):
             name = table.name
-            if name:
+            if name and name.strip('"').lower() not in cte_aliases:
                 tables.append(name)
         return list(set(tables))
 
@@ -160,19 +217,73 @@ class SQLValidator:
             result.errors.append("DDL statements (DROP, ALTER) are not allowed")
             return
 
-        # DELETE without WHERE
-        if isinstance(stmt, exp.Delete):
-            if not stmt.find(exp.Where):
+        # DELETE without WHERE (including inside CTEs)
+        for d in stmt.find_all(exp.Delete):
+            if not d.find(exp.Where):
                 result.requires_confirmation = True
                 result.confirmation_reason = "DELETE without WHERE clause — this will delete ALL rows"
                 result.warnings.append("DELETE without WHERE clause")
 
-        # UPDATE without WHERE
-        if isinstance(stmt, exp.Update):
-            if not stmt.find(exp.Where):
+        # UPDATE without WHERE (including inside CTEs)
+        for u in stmt.find_all(exp.Update):
+            if not u.find(exp.Where):
                 result.requires_confirmation = True
                 result.confirmation_reason = "UPDATE without WHERE clause — this will update ALL rows"
                 result.warnings.append("UPDATE without WHERE clause")
+
+    def _check_overlapping_mutations(
+        self,
+        stmt: exp.Expression,
+        result: ValidationResult,
+        *,
+        reject: bool = True,
+    ) -> None:
+        """Detect multiple modifying operations (UPDATE, DELETE) targeting the same table with overlapping rows."""
+        modifying_nodes: list[exp.Update | exp.Delete] = list(stmt.find_all(exp.Update, exp.Delete))
+        if len(modifying_nodes) < 2:
+            return
+
+        by_table: dict[str, list[exp.Update | exp.Delete]] = {}
+        for node in modifying_nodes:
+            tbl_name = ""
+            if node.this:
+                tbl_name = node.this.sql(dialect=self._dialect).lower().strip('"').split(".")[-1]
+            if tbl_name:
+                by_table.setdefault(tbl_name, []).append(node)
+
+        for table, nodes in by_table.items():
+            if len(nodes) < 2:
+                continue
+
+            for i in range(len(nodes)):
+                for j in range(i + 1, len(nodes)):
+                    n1, n2 = nodes[i], nodes[j]
+                    op1 = "UPDATE" if isinstance(n1, exp.Update) else "DELETE"
+                    op2 = "UPDATE" if isinstance(n2, exp.Update) else "DELETE"
+
+                    w1 = n1.find(exp.Where)
+                    w2 = n2.find(exp.Where)
+
+                    s1 = w1.sql(dialect=self._dialect).strip().lower() if w1 else ""
+                    s2 = w2.sql(dialect=self._dialect).strip().lower() if w2 else ""
+
+                    is_identical = (s1 == s2)
+                    is_unconstrained_overlap = (not s1 or not s2)
+
+                    if is_identical or is_unconstrained_overlap:
+                        pred_desc = s1 or s2 or "all rows"
+                        msg = (
+                            f"Conflicting CTE mutation branches detected on table '{table}': "
+                            f"Multiple concurrent operations ({op1}, {op2}) target overlapping rows ({pred_desc}). "
+                            f"In PostgreSQL, modifying the same row multiple times in a single statement is prohibited."
+                        )
+                        if reject:
+                            result.valid = False
+                            result.errors.append(msg)
+                        else:
+                            result.requires_confirmation = True
+                            result.confirmation_reason = msg
+                            result.warnings.append(msg)
 
     def _enforce_limit(
         self, stmt: exp.Expression, result: ValidationResult, max_rows: int

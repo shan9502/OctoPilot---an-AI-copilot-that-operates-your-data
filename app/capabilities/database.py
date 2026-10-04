@@ -140,3 +140,19 @@ class DatabaseCapability:
             result["verification"] = verification
 
         return result
+
+    def compile_comparison(
+        self,
+        connector: DatabaseConnector,
+        comparison: Any,
+    ) -> str:
+        """Compile a semantic comparison into dialect-specific SQL using connector's dialect."""
+        from app.capabilities.comparison import DialectComparisonCompiler, SemanticComparison
+        if isinstance(comparison, dict):
+            comp = SemanticComparison.from_dict(comparison)
+        elif isinstance(comparison, SemanticComparison):
+            comp = comparison
+        else:
+            raise TypeError(f"Expected SemanticComparison or dict, got {type(comparison)}")
+        return DialectComparisonCompiler.compile(comp, dialect=connector.dialect)
+

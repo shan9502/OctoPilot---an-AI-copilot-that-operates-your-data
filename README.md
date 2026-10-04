@@ -66,4 +66,3 @@ To build the production frontend bundle:
 cd frontend
 npm run build
 ```
-

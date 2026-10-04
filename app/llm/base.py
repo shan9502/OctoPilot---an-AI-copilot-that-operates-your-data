@@ -47,3 +47,8 @@ class LLMProvider(ABC):
         max_tokens: int | None = None,
     ) -> LLMResponse:
         """Send a chat completion requesting JSON conforming to ``response_model``."""
+
+    @property
+    def model(self) -> str:
+        """Return the model identifier configured for this provider."""
+        return getattr(self, "_model", "")

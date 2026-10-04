@@ -140,3 +140,122 @@ class TestSQLValidator:
         assert result.valid is True
         assert "customers" in result.tables_referenced
         assert "orders" in result.tables_referenced
+
+    def test_procedural_do_block_rejected(self, validator):
+        """PostgreSQL DO $$ blocks must be rejected before parsing or command fallback."""
+        sql = "DO $$ BEGIN UPDATE customers SET status = 'active'; END $$;"
+        result = validator.validate(sql)
+        assert result.valid is False
+        assert result.operation == "COMMAND"
+        assert any("Procedural PL/pgSQL blocks" in e for e in result.errors)
+
+    def test_procedural_do_block_without_semicolon_rejected(self, validator):
+        """PostgreSQL DO $$ blocks without trailing semicolons must also be rejected."""
+        sql = "DO $$ BEGIN UPDATE customers SET status = 'active'; END $$"
+        result = validator.validate(sql)
+        assert result.valid is False
+        assert result.operation == "COMMAND"
+        assert any("Procedural PL/pgSQL blocks" in e for e in result.errors)
+
+    def test_procedural_do_block_with_comments_and_language_rejected(self, validator):
+        """Comments preceding a DO block or explicit LANGUAGE plpgsql must be caught."""
+        sql = """
+        -- Automated script
+        DO LANGUAGE plpgsql $$
+        BEGIN
+            DELETE FROM orders WHERE id = 1;
+        END $$;
+        """
+        result = validator.validate(sql)
+        assert result.valid is False
+        assert result.operation == "COMMAND"
+        assert any("Procedural PL/pgSQL blocks" in e for e in result.errors)
+
+    def test_unsupported_command_rejected(self, validator):
+        """Arbitrary CLI or maintenance commands must be rejected with descriptive error."""
+        result = validator.validate("VACUUM ANALYZE")
+        assert result.valid is False
+        assert any("not allowed" in e for e in result.errors)
+
+    def test_cte_duplicate_updates_on_same_row_rejected(self, validator, sample_schema):
+        """Concurrent CTE branches updating the same table with identical WHERE predicates must be rejected."""
+        sql = """
+        WITH u1 AS (
+            UPDATE customers SET email = 'a@example.com' WHERE id = 1
+        ),
+        u2 AS (
+            UPDATE customers SET status = 'active' WHERE id = 1
+        )
+        SELECT * FROM u1;
+        """
+        result = validator.validate(sql, sample_schema)
+        assert result.valid is False
+        assert any("Conflicting CTE mutation branches detected" in e for e in result.errors)
+        assert any("customers" in e for e in result.errors)
+        assert any("id = 1" in e for e in result.errors)
+
+    def test_cte_overlapping_update_delete_rejected(self, validator, sample_schema):
+        """Concurrent CTE branches with UPDATE and DELETE on the same table with identical WHERE must be rejected."""
+        sql = """
+        WITH u1 AS (
+            UPDATE customers SET status = 'archived' WHERE id = 10
+        ),
+        d1 AS (
+            DELETE FROM customers WHERE id = 10
+        )
+        SELECT * FROM u1;
+        """
+        result = validator.validate(sql, sample_schema)
+        assert result.valid is False
+        assert any("Conflicting CTE mutation branches detected" in e for e in result.errors)
+        assert any("UPDATE" in e and "DELETE" in e for e in result.errors)
+
+    def test_cte_overlapping_mutations_require_approval_when_rejection_disabled(self, sample_schema):
+        """When reject_overlapping_mutations is False, overlapping CTE branches trigger confirmation rather than hard error."""
+        validator_confirm = SQLValidator(dialect="postgres", reject_overlapping_mutations=False)
+        sql = """
+        WITH u1 AS (
+            UPDATE customers SET email = 'a@example.com' WHERE id = 1
+        ),
+        u2 AS (
+            UPDATE customers SET status = 'active' WHERE id = 1
+        )
+        SELECT * FROM u1;
+        """
+        result = validator_confirm.validate(sql, sample_schema)
+        assert result.valid is True
+        assert result.requires_confirmation is True
+        assert "Conflicting CTE mutation branches detected" in result.confirmation_reason
+        assert any("Conflicting CTE mutation branches detected" in w for w in result.warnings)
+
+    def test_cte_disjoint_updates_on_same_table_pass_static_validation(self, validator, sample_schema):
+        """CTE branches mutating different rows on the same table pass static validation."""
+        sql = """
+        WITH u1 AS (
+            UPDATE customers SET email = 'a@example.com' WHERE id = 1
+        ),
+        u2 AS (
+            UPDATE customers SET email = 'b@example.com' WHERE id = 2
+        )
+        SELECT * FROM u1;
+        """
+        result = validator.validate(sql, sample_schema)
+        assert result.valid is True
+        assert result.operation in {"UPDATE", "CTE"}
+
+    def test_cte_update_and_insert_on_same_table_pass_static_validation(self, validator, sample_schema):
+        """Valid CTE pattern closing an existing row via UPDATE and inserting a new row via INSERT must pass."""
+        sql = """
+        WITH close_old AS (
+            UPDATE customers SET status = 'inactive' WHERE id = 1
+        ),
+        add_new AS (
+            INSERT INTO customers (id, name, email, status) VALUES (2, 'Jane', 'jane@example.com', 'active')
+        )
+        SELECT * FROM close_old;
+        """
+        result = validator.validate(sql, sample_schema)
+        assert result.valid is True
+        assert result.operation in {"CTE", "UPDATE"}
+
+
